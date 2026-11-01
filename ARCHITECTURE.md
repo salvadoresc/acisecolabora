@@ -1,0 +1,89 @@
+# AciseColabora — architecture and decisions
+
+## Purpose and scope
+AciseColabora is a multi-workspace document app with manager/collaborator accounts, per-document read/edit/admin grants, immutable revisions, comparison, restoration and audit logs. Phase 2 adds real-time editing with presence and explicit conflict handling. Optimize for clarity, correctness and a focused development project.
+
+## Technology choices
+- **FastAPI** for typed REST endpoints and built-in OpenAPI at `/docs`.
+- **SQLAlchemy 2 + Alembic** for relational models and repeatable migrations.
+- **PostgreSQL** for constraints, foreign keys and transactions.
+- **React + TypeScript + Vite**, React Router, native fetch or a small HTTP wrapper. Avoid Redux unless justified.
+- **Tailwind + selectively used shadcn/ui** for accessible, restrained responsive UI.
+- **Plain text editor (textarea)** for Phase 1; straightforward diffs and revisions. Rich text is not required by the project.
+- **Docker Compose** for backend, frontend and database, with one-command startup.
+
+## Domain model (proposed)
+- `users`: id, email (unique), password_hash, account_type (`manager`/`collaborator`), created_at.
+- `workspaces`: id, name, owner_id -> users.id, created_at.
+- `workspace_members`: workspace_id, user_id, status, joined_at; unique(workspace_id,user_id).
+- `documents`: id, workspace_id, title, current_content, created_by, created_at, updated_at, deleted_at nullable (soft-delete if used).
+- `document_permissions`: document_id, user_id, role (`read`/`edit`/`admin`); unique(document_id,user_id).
+- `document_versions`: id, document_id, version_number, content, author_id, created_at, source_version_id nullable; unique(document_id,version_number). Never update or delete versions.
+- `audit_logs`: id, workspace_id, actor_id, action, resource_type, resource_id, created_at, details_json (minimal metadata, no secrets).
+
+### Membership and role assumptions
+- An account's selected type is fixed at registration for this project; do not allow a user to self-upgrade through a protected endpoint.
+- A manager may create a workspace and add/invite members to that workspace. Implement invitation as manager-created users or a simple invite workflow; document the chosen flow.
+- A collaborator may belong to a workspace only through authorized membership; membership alone does not grant document access.
+- A manager has full document control in a workspace they manage. A collaborator with `admin` on a document can manage that document's grants, but not workspace users.
+- If multiple workspaces per manager are supported, evaluate manager rights relative to the workspace, not account_type alone. For this MVP, the workspace owner is the managing authority.
+- For version history, allow any user with document access to list and compare; require edit or admin to restore (document the precise policy).
+
+## Authorization strategy
+1. Authenticate JWT and load user from database.
+2. Resolve workspace, verify active membership or ownership.
+3. Resolve document *within that workspace*; reject unrelated workspace IDs without disclosing existence (404 preferred).
+4. For managers/owners, allow document actions within their workspace. For collaborators, resolve their explicit grant and compare required level.
+5. Apply the same checks on versions, diff, restore, audit visibility and every mutation; never trust frontend visibility alone.
+6. Restrict workspace user management to its manager; audit-log reading to manager (document this policy).
+
+Implement a small `require_document_access(db, user, workspace_id, document_id, min_role)` helper rather than repeating authorization logic in routers. Tests must cover guessed IDs and revoked permissions.
+
+## REST API (suggested; refine consistently)
+- `POST /auth/register`, `POST /auth/login`, `GET /auth/me`.
+- `POST /workspaces`, `GET /workspaces`, `GET /workspaces/{id}`.
+- `GET /workspaces/{id}/users`, `POST /workspaces/{id}/users` (manager only; clarify user creation/invite behavior).
+- `GET /workspaces/{id}/documents`, `POST /workspaces/{id}/documents`.
+- `GET /workspaces/{id}/documents/{doc_id}`, `PATCH .../{doc_id}`, `DELETE .../{doc_id}`.
+- `GET .../{doc_id}/permissions`, `PUT .../{doc_id}/permissions/{user_id}`, `DELETE .../{doc_id}/permissions/{user_id}`.
+- `GET .../{doc_id}/versions`, `GET .../{doc_id}/versions/{version_id}`.
+- `GET .../{doc_id}/diff?from=1&to=2`, `POST .../{doc_id}/restore/{version_id}`.
+- `GET /workspaces/{id}/audit` (manager only).
+
+Every document save creates a new version in the same transaction as updating current content and writing audit metadata. Version numbers are allocated transactionally; concurrent writes must not silently overwrite one another (optimistic version check recommended).
+
+## Frontend routes
+- `/login`, `/register`, `/app`, `/app/workspaces/:id/documents/:docId`, `/app/workspaces/:id/users`.
+- Document list and editor, explicit Save, share dialog, version list and diff, restore confirmation, manager user management.
+- Hide/disable unavailable actions based on API-reported effective permissions, but treat backend as source of truth.
+- Responsive layout: sidebar collapses on mobile; editor remains usable on narrow screens.
+
+## Phase 2 design (not part of Phase 1)
+- Add authenticated WebSocket document rooms with read-only subscribers and edit/admin publishers.
+- Presence list per document; clean up disconnected clients.
+- To avoid silent data loss, use an explicit concurrency strategy: revision-based optimistic concurrency with conflict notification and user resolution, or a tested CRDT integration. A simple broadcast of full document content without conflict handling is insufficient.
+- Persist collaborative checkpoints as new immutable versions and audit actions; document the save cadence and attribution.
+- Verify unauthorized WebSocket connections and read-only mutation attempts are rejected.
+- Record agent usage in `PROCESO-AGENTES.md` with prompts, accepted/modified/rejected output, mistakes and regression checks.
+
+## Verification and delivery
+- pytest cases for workspace isolation, all permission levels, saving versions, restoring append-only history and audit logging.
+- API docs at `/docs`, migrations from empty DB, documented test command and example accounts.
+- GitHub with meaningful commits and frozen `fase-1` branch, then `fase-2` based on it.
+- Include a proper ER diagram (image/PDF), README, architecture document and agent-process document. Demo video is optional but valuable.
+
+## Intentional trade-offs
+No microservices, Redis, background queues, Redux, rich text or public deployment unless a proven requirement forces one. Favor a reliable plain-text editor and complete security flows over visual polish.
+
+## Ubuntu demo deployment (added scope)
+- Target is a pre-existing Ubuntu Docker host reachable via `ssh dockeradmin@ACISECOLABORA_HOST` on the developer's LAN. The address is private; outside reviewers cannot access it directly.
+- Keep the one-command local Compose workflow. Add an optional `compose.deploy.yml` or documented production Compose profile rather than making the local development setup depend on SSH.
+- Prefer a single externally exposed HTTP port, proposed `8080` if available, with a lightweight reverse proxy routing `/` to the built React frontend and `/api` to FastAPI. Avoid exposing PostgreSQL or the backend's internal port directly. If `/api` is stripped by proxy, test Swagger/OpenAPI paths carefully.
+- Store database state in a named Docker volume and keep credentials in an untracked server-side `.env`. Apply migrations in a documented controlled step. Provide `/health` and an application smoke test.
+- For an internet-accessible demo, choose a domain or managed HTTPS tunnel only after explicit approval and review of authentication, demo data and network access. Do not assume the private LAN IP is reachable publicly.
+- Do not make remote deployment a prerequisite for passing Phase 1; keep it as an independent demo step to avoid risking the required functionality.
+
+## Repository and phase lifecycle
+The repository uses ONE GitHub repository. `fase-1` is the complete, tested baseline and becomes immutable once Phase 2 begins. `fase-2` branches from the final `fase-1` commit and adds real-time collaboration. Both branches contain the same top-level `backend/`, `frontend/`, `docs/` and Compose layout. Git tracks differences; do not create directories named `fase-1/` or `fase-2/`.
+
+A remote deployment is a running copy of one chosen revision, not an additional Git repository. Prefer deploying `fase-2` for the final demo. If changing deployed revisions, consider schema migrations and persistent data compatibility; do not blindly roll back the database.
