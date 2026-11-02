@@ -68,6 +68,22 @@ class DocumentPermission(Base):
     role: Mapped[str] = mapped_column(String(10))
 
 
+class DocumentVersion(Base):
+    __tablename__ = "document_versions"
+    __table_args__ = (
+        UniqueConstraint("document_id", "version_number"),
+        CheckConstraint("version_number > 0"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id"), index=True)
+    version_number: Mapped[int] = mapped_column(Integer)
+    content: Mapped[str] = mapped_column(Text)
+    author_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    source_version_id: Mapped[int | None] = mapped_column(ForeignKey("document_versions.id"), nullable=True)
+
+
 class AuditLog(Base):
     __tablename__ = "audit_logs"
 

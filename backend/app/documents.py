@@ -1,21 +1,26 @@
 from datetime import datetime, timezone
+from difflib import unified_diff
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user
 from app.authorization import require_document_access, require_workspace_access
 from app.database import get_db
-from app.models import AuditLog, Document, DocumentPermission, User, WorkspaceMember
+from app.models import AuditLog, Document, DocumentPermission, DocumentVersion, User, WorkspaceMember
 from app.schemas import (
     DocumentCreate,
     DocumentResponse,
     DocumentRole,
     DocumentUpdate,
+    DiffResponse,
     PermissionResponse,
     PermissionSet,
+    RestoreRequest,
+    VersionResponse,
+    VersionSummary,
 )
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/documents", tags=["documents"])
@@ -40,6 +45,70 @@ def clean_title(title: str) -> str:
     if not title:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Title is required")
     return title
+
+
+def version_summary(version: DocumentVersion) -> VersionSummary:
+    return VersionSummary(
+        id=version.id,
+        version_number=version.version_number,
+        author_id=version.author_id,
+        created_at=version.created_at,
+        source_version_id=version.source_version_id,
+    )
+
+
+def version_response(version: DocumentVersion) -> VersionResponse:
+    return VersionResponse(**version_summary(version).model_dump(), content=version.content)
+
+
+def save_revision(
+    db: Session,
+    document: Document,
+    user: User,
+    expected_revision: int,
+    changes: dict,
+    action: str,
+    source_version_id: int | None = None,
+) -> None:
+    if document.revision != expected_revision:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Document changed; reload before saving")
+    result = db.execute(
+        update(Document)
+        .where(
+            Document.id == document.id,
+            Document.workspace_id == document.workspace_id,
+            Document.revision == expected_revision,
+            Document.deleted_at.is_(None),
+        )
+        .values(**changes, revision=Document.revision + 1, updated_at=func.now())
+    )
+    if result.rowcount != 1:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "Document changed; reload before saving")
+    db.refresh(document)
+    next_number = db.scalar(
+        select(func.max(DocumentVersion.version_number)).where(DocumentVersion.document_id == document.id)
+    ) or 0
+    db.add(
+        DocumentVersion(
+            document_id=document.id,
+            version_number=next_number + 1,
+            content=document.current_content,
+            author_id=user.id,
+            source_version_id=source_version_id,
+        )
+    )
+    db.add(
+        AuditLog(
+            workspace_id=document.workspace_id,
+            actor_id=user.id,
+            action=action,
+            resource_type="document",
+            resource_id=document.id,
+        )
+    )
+    db.commit()
+    db.refresh(document)
 
 
 @router.get("", response_model=list[DocumentResponse])
@@ -84,6 +153,7 @@ def create_document(
     )
     db.add(document)
     db.flush()
+    db.add(DocumentVersion(document_id=document.id, version_number=1, content=document.current_content, author_id=user.id))
     db.add(AuditLog(workspace_id=workspace_id, actor_id=user.id, action="document.create", resource_type="document", resource_id=document.id))
     db.commit()
     db.refresh(document)
@@ -110,29 +180,92 @@ def update_document(
     db: Annotated[Session, Depends(get_db)],
 ) -> DocumentResponse:
     document, role = require_document_access(db, user, workspace_id, document_id, "edit")
-    if document.revision != request.expected_revision:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Document changed; reload before saving")
-    values: dict = {"revision": Document.revision + 1, "updated_at": func.now()}
+    changes: dict = {}
     if request.title is not None:
-        values["title"] = clean_title(request.title)
+        changes["title"] = clean_title(request.title)
     if request.content is not None:
-        values["current_content"] = request.content
-    result = db.execute(
-        update(Document)
-        .where(
-            Document.id == document_id,
-            Document.workspace_id == workspace_id,
-            Document.revision == request.expected_revision,
-            Document.deleted_at.is_(None),
-        )
-        .values(**values)
+        changes["current_content"] = request.content
+    save_revision(db, document, user, request.expected_revision, changes, "document.edit")
+    return document_response(document, role)
+
+
+@router.get("/{document_id}/versions", response_model=list[VersionSummary])
+def list_versions(
+    workspace_id: int,
+    document_id: int,
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[VersionSummary]:
+    require_document_access(db, user, workspace_id, document_id, "read")
+    versions = db.scalars(
+        select(DocumentVersion)
+        .where(DocumentVersion.document_id == document_id)
+        .order_by(DocumentVersion.version_number)
+    ).all()
+    return [version_summary(version) for version in versions]
+
+
+@router.get("/{document_id}/versions/{version_id}", response_model=VersionResponse)
+def get_version(
+    workspace_id: int,
+    document_id: int,
+    version_id: int,
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> VersionResponse:
+    require_document_access(db, user, workspace_id, document_id, "read")
+    version = db.scalar(
+        select(DocumentVersion).where(DocumentVersion.id == version_id, DocumentVersion.document_id == document_id)
     )
-    if result.rowcount != 1:
-        db.rollback()
-        raise HTTPException(status.HTTP_409_CONFLICT, "Document changed; reload before saving")
-    db.add(AuditLog(workspace_id=workspace_id, actor_id=user.id, action="document.edit", resource_type="document", resource_id=document_id))
-    db.commit()
-    db.refresh(document)
+    if version is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Version not found")
+    return version_response(version)
+
+
+@router.get("/{document_id}/diff", response_model=DiffResponse)
+def compare_versions(
+    workspace_id: int,
+    document_id: int,
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    from_version: Annotated[int, Query(alias="from", ge=1)],
+    to_version: Annotated[int, Query(alias="to", ge=1)],
+) -> DiffResponse:
+    require_document_access(db, user, workspace_id, document_id, "read")
+    versions = db.scalars(
+        select(DocumentVersion).where(
+            DocumentVersion.document_id == document_id,
+            DocumentVersion.version_number.in_([from_version, to_version]),
+        )
+    ).all()
+    by_number = {version.version_number: version for version in versions}
+    if from_version not in by_number or to_version not in by_number:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Version not found")
+    before = by_number[from_version].content.splitlines(keepends=True)
+    after = by_number[to_version].content.splitlines(keepends=True)
+    diff = "".join(unified_diff(before, after, fromfile=f"version-{from_version}", tofile=f"version-{to_version}"))
+    return DiffResponse(from_version=from_version, to_version=to_version, diff=diff)
+
+
+@router.post("/{document_id}/restore/{version_id}", response_model=DocumentResponse)
+def restore_version(
+    workspace_id: int,
+    document_id: int,
+    version_id: int,
+    request: RestoreRequest,
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> DocumentResponse:
+    document, role = require_document_access(db, user, workspace_id, document_id, "edit")
+    version = db.scalar(
+        select(DocumentVersion).where(DocumentVersion.id == version_id, DocumentVersion.document_id == document_id)
+    )
+    if version is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Version not found")
+    save_revision(
+        db, document, user, request.expected_revision,
+        {"current_content": version.content}, "document.restore", source_version_id=version.id,
+    )
     return document_response(document, role)
 
 

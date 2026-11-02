@@ -97,3 +97,39 @@ class PermissionResponse(BaseModel):
     user_id: int
     email: EmailStr
     role: DocumentRole
+
+
+class VersionSummary(BaseModel):
+    id: int
+    version_number: int
+    author_id: int
+    created_at: datetime
+    source_version_id: int | None
+
+
+class VersionResponse(VersionSummary):
+    content: str
+
+
+class DiffResponse(BaseModel):
+    from_version: int
+    to_version: int
+    diff: str
+
+
+class RestoreRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: int = Field(ge=1)
+
+
+class AuditResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    workspace_id: int
+    actor_id: int
+    action: str
+    resource_type: str
+    resource_id: int
+    created_at: datetime

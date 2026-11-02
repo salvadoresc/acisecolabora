@@ -13,7 +13,8 @@ from sqlalchemy.pool import StaticPool
 
 from app.database import Base, get_db
 from app.main import app
-from app.models import AuditLog, Document, User, Workspace
+from app.models import AuditLog, Document, DocumentVersion, User, Workspace
+from app.security import hash_password
 
 
 @pytest.fixture
@@ -160,4 +161,112 @@ def test_document_migration_preserves_existing_rows(tmp_path, monkeypatch):
         assert db.get(User, 42).email == "existing@example.com"
         assert db.get(Workspace, 81).name == "Existing"
     assert {"documents", "document_permissions"}.issubset(inspect(engine).get_table_names())
+    engine.dispose()
+
+
+def test_versions_diff_restore_and_audit(client: TestClient, db_engine):
+    manager_id, manager = account(client, "history-owner@example.com", "manager")
+    editor_id, editor = account(client, "history-editor@example.com")
+    reader_id, reader = account(client, "history-reader@example.com")
+    _, outsider = account(client, "history-outsider@example.com", "manager")
+    space = workspace(client, manager, "History")
+    other_space = workspace(client, outsider, "Other")
+    add_member(client, space, manager, "history-editor@example.com")
+    add_member(client, space, manager, "history-reader@example.com")
+    created = client.post(f"/workspaces/{space}/documents", headers=manager, json={"title": "Notes", "content": "first\n"})
+    assert created.status_code == 201
+    document_id = created.json()["id"]
+    base = f"/workspaces/{space}/documents/{document_id}"
+    first = client.get(f"{base}/versions", headers=manager).json()
+    assert len(first) == 1 and first[0]["version_number"] == 1 and first[0]["author_id"] == manager_id
+    assert first[0]["source_version_id"] is None
+    assert client.get(f"{base}/versions/{first[0]['id']}", headers=manager).json()["content"] == "first\n"
+
+    assert client.put(f"{base}/permissions/{editor_id}", headers=manager, json={"role": "edit"}).status_code == 200
+    assert client.put(f"{base}/permissions/{reader_id}", headers=manager, json={"role": "read"}).status_code == 200
+    edited = client.patch(base, headers=editor, json={"expected_revision": 1, "content": "second\n"})
+    assert edited.status_code == 200 and edited.json()["revision"] == 2
+    assert [v["version_number"] for v in client.get(f"{base}/versions", headers=reader).json()] == [1, 2]
+    assert client.patch(base, headers=editor, json={"expected_revision": 1, "content": "stale"}).status_code == 409
+    assert len(client.get(f"{base}/versions", headers=manager).json()) == 2
+    changed_title = client.patch(base, headers=manager, json={"expected_revision": 2, "title": "New title"})
+    assert changed_title.status_code == 200 and changed_title.json()["revision"] == 3
+    assert len(client.get(f"{base}/versions", headers=manager).json()) == 3
+    comparison = client.get(f"{base}/diff?from=1&to=2", headers=reader)
+    assert comparison.status_code == 200
+    assert "-first" in comparison.json()["diff"] and "+second" in comparison.json()["diff"]
+    assert client.get(f"{base}/diff?from=1&to=99", headers=reader).status_code == 404
+    assert client.get(f"{base}/versions/999999", headers=reader).status_code == 404
+    assert client.post(f"{base}/restore/{first[0]['id']}", headers=reader, json={"expected_revision": 3}).status_code == 403
+
+    restored = client.post(f"{base}/restore/{first[0]['id']}", headers=editor, json={"expected_revision": 3})
+    assert restored.status_code == 200 and restored.json()["content"] == "first\n" and restored.json()["revision"] == 4
+    versions = client.get(f"{base}/versions", headers=manager).json()
+    assert [v["version_number"] for v in versions] == [1, 2, 3, 4]
+    assert versions[-1]["source_version_id"] == first[0]["id"] and versions[-1]["author_id"] == editor_id
+    assert client.post(f"{base}/restore/{first[0]['id']}", headers=editor, json={"expected_revision": 3}).status_code == 409
+    assert len(client.get(f"{base}/versions", headers=manager).json()) == 4
+    assert client.get(f"{base}/versions/{first[0]['id']}", headers=manager).json()["content"] == "first\n"
+    with Session(db_engine) as db:
+        stored = db.scalars(select(DocumentVersion).where(DocumentVersion.document_id == document_id).order_by(DocumentVersion.version_number)).all()
+        assert [version.content for version in stored] == ["first\n", "second\n", "second\n", "first\n"]
+
+    other = client.post(f"/workspaces/{other_space}/documents", headers=outsider, json={"title": "Private"}).json()
+    other_version_id = client.get(f"/workspaces/{other_space}/documents/{other['id']}/versions", headers=outsider).json()[0]["id"]
+    assert client.get(f"{base}/versions/{other_version_id}", headers=manager).status_code == 404
+    assert client.post(f"{base}/restore/{other_version_id}", headers=manager, json={"expected_revision": 4}).status_code == 404
+    assert client.get(f"{base}/versions", headers=outsider).status_code == 404
+    assert client.get(f"{base}/diff?from=1&to=2", headers=outsider).status_code == 404
+    assert client.post(f"{base}/restore/{first[0]['id']}", headers=outsider, json={"expected_revision": 4}).status_code == 404
+    assert client.get(f"/workspaces/{space}/audit", headers=reader).status_code == 403
+    assert client.get(f"/workspaces/{space}/audit", headers=outsider).status_code == 404
+    audit = client.get(f"/workspaces/{space}/audit", headers=manager)
+    assert audit.status_code == 200
+    document_actions = [row for row in audit.json() if row["resource_type"] == "document"]
+    assert [row["action"] for row in document_actions] == ["document.create", "document.edit", "document.edit", "document.restore"]
+    assert all(row["actor_id"] and row["resource_id"] == document_id and row["created_at"] for row in document_actions)
+
+    assert client.delete(f"/workspaces/{space}/users/{reader_id}", headers=manager).status_code == 204
+    assert client.get(f"{base}/versions", headers=reader).status_code == 404
+    assert client.post(f"{base}/restore/{first[0]['id']}", headers=reader, json={"expected_revision": 4}).status_code == 404
+
+
+def test_migration_backfills_current_content_without_rewriting_document(tmp_path, monkeypatch):
+    db_path = tmp_path / "existing.db"
+    url = f"sqlite+pysqlite:///{db_path.as_posix()}"
+    monkeypatch.setenv("DATABASE_URL", url)
+    config = Config("alembic.ini")
+    command.upgrade(config, "20261101_02")
+    engine = create_engine(url, connect_args={"check_same_thread": False})
+    with Session(engine) as db:
+        db.add(User(id=42, email="backfill-owner@example.com", password_hash=hash_password("a-long-test-password"), account_type="manager"))
+        db.add(User(id=43, email="backfill-editor@example.com", password_hash="hash", account_type="collaborator"))
+        db.commit()
+        db.add(Workspace(id=81, name="Existing", owner_id=42))
+        db.commit()
+        db.add(Document(id=99, workspace_id=81, title="Old", current_content="current", created_by=42, revision=5))
+        db.commit()
+        db.add(AuditLog(workspace_id=81, actor_id=43, action="document.edit", resource_type="document", resource_id=99))
+        db.commit()
+    command.upgrade(config, "head")
+    with Session(engine) as db:
+        document = db.get(Document, 99)
+        versions = db.scalars(select(DocumentVersion).where(DocumentVersion.document_id == 99)).all()
+        assert document.current_content == "current" and document.revision == 5
+        assert len(versions) == 1 and versions[0].version_number == 1
+        assert versions[0].content == "current" and versions[0].author_id == 43
+
+    def test_db():
+        with Session(engine) as session:
+            yield session
+
+    app.dependency_overrides[get_db] = test_db
+    with TestClient(app) as test_client:
+        login = test_client.post("/auth/login", json={"email": "backfill-owner@example.com", "password": "a-long-test-password"})
+        assert login.status_code == 200
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        edited = test_client.patch("/workspaces/81/documents/99", headers=headers, json={"expected_revision": 5, "content": "next"})
+        assert edited.status_code == 200 and edited.json()["revision"] == 6
+        assert [item["version_number"] for item in test_client.get("/workspaces/81/documents/99/versions", headers=headers).json()] == [1, 2]
+    app.dependency_overrides.clear()
     engine.dispose()

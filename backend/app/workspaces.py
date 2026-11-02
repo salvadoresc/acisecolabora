@@ -8,7 +8,7 @@ from app.auth import get_current_user
 from app.authorization import require_workspace_access
 from app.database import get_db
 from app.models import AuditLog, User, Workspace, WorkspaceMember
-from app.schemas import MemberAdd, MemberResponse, WorkspaceCreate, WorkspaceResponse
+from app.schemas import AuditResponse, MemberAdd, MemberResponse, WorkspaceCreate, WorkspaceResponse
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 
@@ -68,6 +68,18 @@ def get_workspace(
     db: Annotated[Session, Depends(get_db)],
 ) -> WorkspaceResponse:
     return workspace_response(require_workspace_access(db, user, workspace_id), user)
+
+
+@router.get("/{workspace_id}/audit", response_model=list[AuditResponse])
+def list_audit(
+    workspace_id: int,
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[AuditLog]:
+    require_workspace_access(db, user, workspace_id, manager_only=True)
+    return db.scalars(
+        select(AuditLog).where(AuditLog.workspace_id == workspace_id).order_by(AuditLog.id)
+    ).all()
 
 
 @router.get("/{workspace_id}/users", response_model=list[MemberResponse])
