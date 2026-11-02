@@ -280,3 +280,49 @@ def test_migration_backfills_current_content_without_rewriting_document(tmp_path
         assert [item["version_number"] for item in test_client.get("/workspaces/81/documents/99/versions", headers=headers).json()] == [1, 2]
     app.dependency_overrides.clear()
     engine.dispose()
+
+
+def test_share_by_email_requires_document_admin_and_active_target(client: TestClient):
+    _, owner = account(client, "share-owner@example.com", "manager")
+    reader_id, reader = account(client, "share-reader@example.com")
+    admin_id, admin = account(client, "share-admin@example.com")
+    _, outsider = account(client, "share-outsider@example.com", "manager")
+    account(client, "foreign-member@example.com")
+    space = workspace(client, owner, "Shared")
+    other_space = workspace(client, outsider, "Other")
+    add_member(client, other_space, outsider, "foreign-member@example.com")
+    for email in ("share-reader@example.com", "share-admin@example.com"):
+        add_member(client, space, owner, email)
+    doc_id = client.post(f"/workspaces/{space}/documents", headers=owner, json={"title": "Plan"}).json()["id"]
+    path = f"/workspaces/{space}/documents/{doc_id}/permissions/by-email"
+    assert client.put(path, headers=reader, json={"email": "share-admin@example.com", "role": "admin"}).status_code == 404
+    assert client.put(path, headers=owner, json={"email": "foreign-member@example.com", "role": "read"}).status_code == 404
+    assert client.put(path, headers=owner, json={"email": "share-reader@example.com", "role": "owner"}).status_code == 422
+    assert client.put(path, headers=owner, json={"email": "share-reader@example.com", "role": "read", "workspace_id": other_space}).status_code == 422
+    assert client.put(path, headers=owner, json={"email": "share-admin@example.com", "role": "admin"}).status_code == 200
+    assert client.put(path, headers=admin, json={"email": "share-reader@example.com", "role": "read"}).status_code == 200
+    assert client.put(path, headers=reader, json={"email": "share-admin@example.com", "role": "edit"}).status_code == 403
+    assert client.put(f"/workspaces/{other_space}/documents/{doc_id}/permissions/by-email", headers=outsider, json={"email": "share-reader@example.com", "role": "admin"}).status_code == 404
+    assert client.delete(f"/workspaces/{space}/users/{reader_id}", headers=owner).status_code == 204
+    assert client.put(path, headers=admin, json={"email": "share-reader@example.com", "role": "read"}).status_code == 404
+    assert client.get(f"/workspaces/{space}/documents/{doc_id}", headers=reader).status_code == 404
+
+
+def test_soft_delete_keeps_history_and_audit_but_hides_every_route(client: TestClient, db_engine):
+    _, owner = account(client, "deleted-owner@example.com", "manager")
+    space = workspace(client, owner, "Deleted")
+    collection = f"/workspaces/{space}/documents"
+    created = client.post(collection, headers=owner, json={"title": "Draft", "content": "original"}).json()
+    path = f"{collection}/{created['id']}"
+    version_id = client.get(f"{path}/versions", headers=owner).json()[0]["id"]
+    assert client.delete(path, headers=owner).status_code == 204
+    for route in (path, f"{path}/versions", f"{path}/versions/{version_id}", f"{path}/diff?from=1&to=1", f"{path}/permissions"):
+        assert client.get(route, headers=owner).status_code == 404
+    assert client.patch(path, headers=owner, json={"expected_revision": 1, "content": "new"}).status_code == 404
+    assert client.post(f"{path}/restore/{version_id}", headers=owner, json={"expected_revision": 1}).status_code == 404
+    assert client.get(collection, headers=owner).json() == []
+    with Session(db_engine) as db:
+        assert db.get(Document, created["id"]).deleted_at is not None
+        assert db.scalar(select(DocumentVersion).where(DocumentVersion.id == version_id)).content == "original"
+        actions = db.scalars(select(AuditLog.action).where(AuditLog.resource_type == "document").order_by(AuditLog.id)).all()
+    assert actions == ["document.create", "document.delete"]

@@ -5,6 +5,8 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 
 class RegisterRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     email: EmailStr
     password: str = Field(min_length=12, max_length=128)
     account_type: Literal["manager", "collaborator"]
@@ -29,6 +31,8 @@ class TokenResponse(BaseModel):
 
 
 class WorkspaceCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     name: str = Field(min_length=1, max_length=120)
 
 
@@ -91,6 +95,10 @@ class PermissionSet(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     role: DocumentRole
+
+
+class PermissionByEmail(PermissionSet):
+    email: EmailStr
 
 
 class PermissionResponse(BaseModel):

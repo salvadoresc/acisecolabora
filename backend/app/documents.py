@@ -16,6 +16,7 @@ from app.schemas import (
     DocumentRole,
     DocumentUpdate,
     DiffResponse,
+    PermissionByEmail,
     PermissionResponse,
     PermissionSet,
     RestoreRequest,
@@ -297,6 +298,21 @@ def list_permissions(
         .order_by(User.email)
     ).all()
     return [PermissionResponse(user_id=grant.user_id, email=account.email, role=grant.role) for grant, account in rows]
+
+
+@router.put("/{document_id}/permissions/by-email", response_model=PermissionResponse)
+def set_permission_by_email(
+    workspace_id: int,
+    document_id: int,
+    request: PermissionByEmail,
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> PermissionResponse:
+    require_document_access(db, user, workspace_id, document_id, "admin")
+    account = db.scalar(select(User).where(User.email == str(request.email).lower()))
+    if account is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Active collaborator not found")
+    return set_permission(workspace_id, document_id, account.id, PermissionSet(role=request.role), user, db)
 
 
 @router.put("/{document_id}/permissions/{target_id}", response_model=PermissionResponse)
