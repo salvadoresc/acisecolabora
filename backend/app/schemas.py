@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 
 class RegisterRequest(BaseModel):
@@ -49,3 +49,51 @@ class MemberResponse(BaseModel):
     email: EmailStr
     account_type: Literal["manager", "collaborator"]
     status: Literal["active", "inactive"]
+
+
+DocumentRole = Literal["read", "edit", "admin"]
+
+
+class DocumentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=120)
+    content: str = Field(default="", max_length=1_000_000)
+
+
+class DocumentUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: int = Field(ge=1)
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    content: str | None = Field(default=None, max_length=1_000_000)
+
+    @model_validator(mode="after")
+    def require_change(self) -> "DocumentUpdate":
+        if self.title is None and self.content is None:
+            raise ValueError("Provide title or content")
+        return self
+
+
+class DocumentResponse(BaseModel):
+    id: int
+    workspace_id: int
+    title: str
+    content: str
+    created_by: int
+    revision: int
+    created_at: datetime
+    updated_at: datetime
+    role: DocumentRole
+
+
+class PermissionSet(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: DocumentRole
+
+
+class PermissionResponse(BaseModel):
+    user_id: int
+    email: EmailStr
+    role: DocumentRole

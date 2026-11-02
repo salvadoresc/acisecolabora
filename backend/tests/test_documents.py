@@ -1,0 +1,163 @@
+import os
+
+os.environ.setdefault("DATABASE_URL", "sqlite+pysqlite:///:memory:")
+os.environ.setdefault("JWT_SECRET", "test-only-jwt-secret-never-deploy")
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, inspect, select
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
+
+from app.database import Base, get_db
+from app.main import app
+from app.models import AuditLog, Document, User, Workspace
+
+
+@pytest.fixture
+def db_engine():
+    engine = create_engine("sqlite+pysqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture
+def client(db_engine):
+    def test_db():
+        with Session(db_engine) as session:
+            yield session
+
+    app.dependency_overrides[get_db] = test_db
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+
+
+def account(client: TestClient, email: str, kind: str = "collaborator") -> tuple[int, dict[str, str]]:
+    response = client.post("/auth/register", json={"email": email, "password": "a-long-test-password", "account_type": kind})
+    assert response.status_code == 201
+    login = client.post("/auth/login", json={"email": email, "password": "a-long-test-password"})
+    assert login.status_code == 200
+    return response.json()["id"], {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+
+def workspace(client: TestClient, headers: dict[str, str], name: str) -> int:
+    response = client.post("/workspaces", headers=headers, json={"name": name})
+    assert response.status_code == 201
+    return response.json()["id"]
+
+
+def add_member(client: TestClient, workspace_id: int, manager: dict[str, str], email: str) -> None:
+    assert client.post(f"/workspaces/{workspace_id}/users", headers=manager, json={"email": email}).status_code == 201
+
+
+def test_document_role_matrix_and_isolation(client: TestClient):
+    _, manager_a = account(client, "owner-a@example.com", "manager")
+    _, manager_b = account(client, "owner-b@example.com", "manager")
+    reader_id, reader = account(client, "reader@example.com")
+    editor_id, editor = account(client, "editor@example.com")
+    admin_id, admin = account(client, "admin@example.com")
+    outsider_id, outsider = account(client, "outsider@example.com")
+    space_a = workspace(client, manager_a, "A")
+    space_b = workspace(client, manager_b, "B")
+    for email in ("reader@example.com", "editor@example.com", "admin@example.com"):
+        add_member(client, space_a, manager_a, email)
+    add_member(client, space_b, manager_b, "outsider@example.com")
+
+    assert client.get(f"/workspaces/{space_a}/documents").status_code == 401
+    assert client.post(f"/workspaces/{space_a}/documents", headers=reader, json={"title": "No"}).status_code == 403
+    created = client.post(f"/workspaces/{space_a}/documents", headers=manager_a, json={"title": "Notes", "content": "first"})
+    assert created.status_code == 201
+    doc = created.json()
+    assert doc["workspace_id"] == space_a and doc["role"] == "admin" and doc["revision"] == 1
+    other_doc = client.post(f"/workspaces/{space_b}/documents", headers=manager_b, json={"title": "Private"}).json()["id"]
+    base = f"/workspaces/{space_a}/documents/{doc['id']}"
+
+    assert client.get(f"/workspaces/{space_a}/documents", headers=manager_b).status_code == 404
+    assert client.get(base, headers=manager_b).status_code == 404
+    assert client.get(f"/workspaces/{space_b}/documents/{doc['id']}", headers=manager_b).status_code == 404
+    assert client.get(f"/workspaces/{space_a}/documents/{other_doc}", headers=manager_a).status_code == 404
+    assert client.get(base, headers=outsider).status_code == 404
+    assert client.get(base, headers=reader).status_code == 404
+    assert client.get(f"/workspaces/{space_a}/documents", headers=reader).json() == []
+    assert client.put(f"{base}/permissions/{outsider_id}", headers=manager_a, json={"role": "read"}).status_code == 404
+
+    assert client.put(f"{base}/permissions/{reader_id}", headers=manager_a, json={"role": "read"}).status_code == 200
+    assert client.get(base, headers=reader).json()["role"] == "read"
+    assert [item["id"] for item in client.get(f"/workspaces/{space_a}/documents", headers=reader).json()] == [doc["id"]]
+    assert client.patch(base, headers=reader, json={"content": "bad", "expected_revision": 1}).status_code == 403
+    assert client.put(f"{base}/permissions/{editor_id}", headers=reader, json={"role": "edit"}).status_code == 403
+    assert client.delete(base, headers=reader).status_code == 403
+
+    assert client.put(f"{base}/permissions/{editor_id}", headers=manager_a, json={"role": "edit"}).status_code == 200
+    updated = client.patch(base, headers=editor, json={"content": "second", "expected_revision": 1})
+    assert updated.status_code == 200
+    assert updated.json()["revision"] == 2 and updated.json()["content"] == "second"
+    assert client.get(f"{base}/permissions", headers=editor).status_code == 403
+    assert client.put(f"{base}/permissions/{reader_id}", headers=editor, json={"role": "admin"}).status_code == 403
+    assert client.delete(base, headers=editor).status_code == 403
+
+    assert client.put(f"{base}/permissions/{admin_id}", headers=manager_a, json={"role": "admin"}).status_code == 200
+    assert client.get(f"{base}/permissions", headers=admin).status_code == 200
+    assert client.put(f"{base}/permissions/{reader_id}", headers=admin, json={"role": "edit"}).status_code == 200
+    assert client.get(base, headers=reader).json()["role"] == "edit"
+    assert client.delete(f"{base}/permissions/{reader_id}", headers=admin).status_code == 204
+    assert client.get(base, headers=reader).status_code == 404
+    assert client.delete(base, headers=admin).status_code == 204
+    assert client.get(base, headers=manager_a).status_code == 404
+    assert client.get(f"/workspaces/{space_a}/documents", headers=manager_a).json() == []
+
+
+def test_revocation_validation_conflict_and_audit(client: TestClient, db_engine):
+    manager_id, manager = account(client, "owner@example.com", "manager")
+    reader_id, reader = account(client, "member@example.com")
+    space = workspace(client, manager, "Project")
+    add_member(client, space, manager, "member@example.com")
+    collection = f"/workspaces/{space}/documents"
+    assert client.post(collection, headers=manager, json={"title": "  "}).status_code == 422
+    assert client.post(collection, headers=manager, json={"title": "X", "workspace_id": space}).status_code == 422
+    assert client.get(f"{collection}/999999", headers=manager).status_code == 404
+    created = client.post(collection, headers=manager, json={"title": " Draft ", "content": "one"}).json()
+    base = f"{collection}/{created['id']}"
+    assert created["title"] == "Draft"
+    assert client.patch(base, headers=manager, json={"expected_revision": 1}).status_code == 422
+    assert client.patch(base, headers=manager, json={"expected_revision": 1, "workspace_id": 999, "content": "bad"}).status_code == 422
+    assert client.patch(base, headers=manager, json={"expected_revision": 1, "created_by": reader_id, "content": "bad"}).status_code == 422
+    assert client.put(f"{base}/permissions/{reader_id}", headers=manager, json={"role": "owner"}).status_code == 422
+    assert client.put(f"{base}/permissions/{reader_id}", headers=manager, json={"role": "read", "workspace_id": 999}).status_code == 422
+    assert client.put(f"{base}/permissions/{reader_id}", headers=manager, json={"role": "read"}).status_code == 200
+    assert client.patch(base, headers=manager, json={"expected_revision": 1, "content": "two"}).status_code == 200
+    assert client.patch(base, headers=manager, json={"expected_revision": 1, "content": "stale"}).status_code == 409
+    assert client.get(base, headers=manager).json()["content"] == "two"
+    assert client.delete(f"/workspaces/{space}/users/{reader_id}", headers=manager).status_code == 204
+    assert client.get(collection, headers=reader).status_code == 404
+    assert client.get(base, headers=reader).status_code == 404
+    assert client.patch(base, headers=reader, json={"expected_revision": 2, "content": "bad"}).status_code == 404
+    assert client.put(f"{base}/permissions/{reader_id}", headers=manager, json={"role": "edit"}).status_code == 404
+    with Session(db_engine) as db:
+        document = db.get(Document, created["id"])
+        actions = db.scalars(select(AuditLog.action).where(AuditLog.workspace_id == space).order_by(AuditLog.id)).all()
+    assert document.workspace_id == space and document.created_by == manager_id and document.revision == 2
+    assert actions == ["workspace.create", "member.add", "document.create", "permission.grant", "document.edit", "member.remove"]
+
+
+def test_document_migration_preserves_existing_rows(tmp_path, monkeypatch):
+    db_path = tmp_path / "migration.db"
+    url = f"sqlite+pysqlite:///{db_path.as_posix()}"
+    monkeypatch.setenv("DATABASE_URL", url)
+    config = Config("alembic.ini")
+    command.upgrade(config, "20261101_01")
+    engine = create_engine(url)
+    with Session(engine) as db:
+        db.add(User(id=42, email="existing@example.com", password_hash="hash", account_type="manager"))
+        db.add(Workspace(id=81, name="Existing", owner_id=42))
+        db.commit()
+    command.upgrade(config, "head")
+    with Session(engine) as db:
+        assert db.get(User, 42).email == "existing@example.com"
+        assert db.get(Workspace, 81).name == "Existing"
+    assert {"documents", "document_permissions"}.issubset(inspect(engine).get_table_names())
+    engine.dispose()
