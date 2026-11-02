@@ -55,7 +55,7 @@ def add_member(client: TestClient, workspace_id: int, manager: dict[str, str], e
     assert client.post(f"/workspaces/{workspace_id}/users", headers=manager, json={"email": email}).status_code == 201
 
 
-def test_document_role_matrix_and_isolation(client: TestClient):
+def test_document_role_matrix_and_isolation(client: TestClient, db_engine):
     _, manager_a = account(client, "owner-a@example.com", "manager")
     _, manager_b = account(client, "owner-b@example.com", "manager")
     reader_id, reader = account(client, "reader@example.com")
@@ -110,6 +110,16 @@ def test_document_role_matrix_and_isolation(client: TestClient):
     assert client.delete(base, headers=admin).status_code == 204
     assert client.get(base, headers=manager_a).status_code == 404
     assert client.get(f"/workspaces/{space_a}/documents", headers=manager_a).json() == []
+    with Session(db_engine) as db:
+        actions = db.scalars(
+            select(AuditLog.action)
+            .where(AuditLog.workspace_id == space_a, AuditLog.resource_type.in_(["document", "document_permission"]))
+            .order_by(AuditLog.id)
+        ).all()
+    assert actions == [
+        "document.create", "permission.grant", "permission.grant", "document.edit",
+        "permission.grant", "permission.update", "permission.revoke", "document.delete",
+    ]
 
 
 def test_revocation_validation_conflict_and_audit(client: TestClient, db_engine):
