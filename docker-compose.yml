@@ -15,15 +15,25 @@ services:
       timeout: 5s
       retries: 10
 
+  migrate:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-acisecolabora}:${POSTGRES_PASSWORD:-local_dev_only}@db:5432/${POSTGRES_DB:-acisecolabora}
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+
   backend:
     build: ./backend
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-acisecolabora}:${POSTGRES_PASSWORD:-local_dev_only}@db:5432/${POSTGRES_DB:-acisecolabora}
+      JWT_SECRET: ${JWT_SECRET:-local-development-only-replace-this-jwt-secret}
     ports:
       - "${BACKEND_PORT:-8000}:8000"
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 
   frontend:
     build: ./frontend

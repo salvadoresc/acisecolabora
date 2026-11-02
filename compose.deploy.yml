@@ -19,6 +19,7 @@ services:
     build: ./backend
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-acisecolabora}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the server-side .env}@db:5432/${POSTGRES_DB:-acisecolabora}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the server-side .env}
       API_ROOT_PATH: /api
     depends_on:
       db:
