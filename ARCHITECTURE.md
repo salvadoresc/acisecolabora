@@ -86,7 +86,7 @@ Every document save creates a new version in the same transaction as updating cu
 No microservices, Redis, background queues, Redux, rich text or public deployment unless a proven requirement forces one. Favor a reliable plain-text editor and complete security flows over visual polish.
 
 ## Ubuntu demo deployment (added scope)
-- Target is a pre-existing Ubuntu Docker host reachable via `ssh dockeradmin@ACISECOLABORA_HOST` on the developer's LAN. The address is private; outside reviewers cannot access it directly.
+- Target is a pre-existing Ubuntu Docker host reachable via `ssh dockeradmin@ACISECOLABORA_HOST` on the developer's LAN. Its address is private; outside reviewers cannot access it directly.
 - Keep the one-command local Compose workflow. Add an optional `compose.deploy.yml` or documented production Compose profile rather than making the local development setup depend on SSH.
 - Prefer a single externally exposed HTTP port, proposed `8080` if available, with a lightweight reverse proxy routing `/` to the built React frontend and `/api` to FastAPI. Avoid exposing PostgreSQL or the backend's internal port directly. If `/api` is stripped by proxy, test Swagger/OpenAPI paths carefully.
 - Store database state in a named Docker volume and keep credentials in an untracked server-side `.env`. Apply migrations in a documented controlled step. Provide `/health` and an application smoke test.

@@ -10,7 +10,6 @@ dist/
 .coverage
 .DS_Store
 
-
 # Local credentials, caches and temporary artifacts
 *.pem
 *.key
