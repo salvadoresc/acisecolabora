@@ -1,11 +1,13 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useOutletContext, useParams } from "react-router-dom";
 import { api, type Document, type Workspace } from "./api";
+import type { ShellContext } from "./App";
 import { VersionHistory } from "./VersionHistory";
 import { DocumentSharing } from "./DocumentSharing";
 
 export function DocumentList({ token }: { token: string }) {
   const { workspaceId } = useParams();
+  const { refreshDocuments } = useOutletContext<ShellContext>();
   const navigate = useNavigate();
   const location = useLocation();
   const notice = (location.state as { notice?: string } | null)?.notice;
@@ -35,6 +37,7 @@ export function DocumentList({ token }: { token: string }) {
     setCreating(true);
     try {
       const document = await api<Document>(`/workspaces/${workspaceId}/documents`, "POST", { title }, token);
+      if (workspaceId) void refreshDocuments(Number(workspaceId));
       navigate(`/app/workspaces/${workspaceId}/documents/${document.id}`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not create document");
@@ -44,7 +47,7 @@ export function DocumentList({ token }: { token: string }) {
   }
 
   return (
-    <main className="mx-auto max-w-3xl p-6 sm:pt-12">
+    <main className="page-content mx-auto max-w-3xl p-6 sm:pt-12">
       <h1 className="mt-6 text-3xl font-semibold">{workspace?.name ?? "Documents"}</h1>
       {notice && <p role="status" className="mt-4 text-green-700">{notice}</p>}
       {loading && <p className="mt-6">Loading…</p>}
@@ -69,6 +72,7 @@ export function DocumentList({ token }: { token: string }) {
 
 export function DocumentEditor({ token }: { token: string }) {
   const { workspaceId, documentId } = useParams();
+  const { refreshDocuments } = useOutletContext<ShellContext>();
   const navigate = useNavigate();
   const path = `/workspaces/${workspaceId}/documents/${documentId}`;
   const [document, setDocument] = useState<Document | null>(null);
@@ -107,6 +111,7 @@ export function DocumentEditor({ token }: { token: string }) {
       setTitle(updated.title);
       setContent(updated.content);
       setNotice("Document saved.");
+      if (workspaceId && updated.title !== document.title) void refreshDocuments(Number(workspaceId));
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "Could not save document";
       setError(message.includes("reload before saving") ? `${message}. Your unsaved text is still here.` : message);
@@ -121,6 +126,7 @@ export function DocumentEditor({ token }: { token: string }) {
     setDeleting(true);
     try {
       await api<void>(path, "DELETE", undefined, token);
+      if (workspaceId) void refreshDocuments(Number(workspaceId));
       navigate(`/app/workspaces/${workspaceId}/documents`, { state: { notice: "Document deleted." } });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not delete document");
@@ -131,7 +137,7 @@ export function DocumentEditor({ token }: { token: string }) {
 
   const canEdit = document?.role === "edit" || document?.role === "admin";
   return (
-    <main className="mx-auto max-w-3xl p-6 sm:pt-12">
+    <main className="page-content mx-auto max-w-3xl p-6 sm:pt-12">
       {error && <p role="alert" className="mt-6 text-red-700">{error}</p>}
       {notice && <p role="status" className="mt-4 text-green-700">{notice}</p>}
       {!document && !error && <p className="mt-6">Loading…</p>}

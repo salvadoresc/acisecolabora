@@ -1,7 +1,16 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useOutletContext, useParams } from "react-router-dom";
-import { api, type AccountType, type LoginResponse, type Member, type User, type UserSuggestion, type Workspace } from "./api";
+import { api, type AccountType, type Document, type LoginResponse, type Member, type User, type UserSuggestion, type Workspace } from "./api";
 import { DocumentEditor, DocumentList } from "./Documents";
+
+export type ShellContext = {
+  user: User;
+  workspaces: Workspace[];
+  workspacesLoading: boolean;
+  workspacesError: string;
+  addWorkspace: (workspace: Workspace) => void;
+  refreshDocuments: (workspaceId: number) => Promise<void>;
+};
 
 function AuthPage({ mode, onLogin }: { mode: "login" | "register"; onLogin: (token: string) => void }) {
   const navigate = useNavigate();
@@ -31,8 +40,8 @@ function AuthPage({ mode, onLogin }: { mode: "login" | "register"; onLogin: (tok
   }
 
   return (
-    <main className="mx-auto max-w-md p-6 sm:pt-16">
-      <h1 className="text-3xl font-semibold">AciseColabora</h1>
+    <main className="auth-page mx-auto max-w-md p-6 sm:pt-16">
+      <h1 className="text-3xl font-semibold">AciseColabora<span className="brand-dot">.</span></h1>
       <h2 className="mt-8 text-xl font-medium">{mode === "register" ? "Create account" : "Sign in"}</h2>
       <form className="mt-5 space-y-4" onSubmit={submit}>
         <label className="block">Email
@@ -60,19 +69,10 @@ function AuthPage({ mode, onLogin }: { mode: "login" | "register"; onLogin: (tok
 }
 
 function WorkspacePage({ token }: { token: string }) {
-  const user = useOutletContext<User>();
-  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const { user, workspaces, workspacesLoading: loading, workspacesError, addWorkspace } = useOutletContext<ShellContext>();
   const [name, setName] = useState("");
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
-
-  useEffect(() => {
-    api<Workspace[]>("/workspaces", "GET", undefined, token)
-      .then((spaces) => setWorkspaces(spaces))
-      .catch((cause) => setError(cause instanceof Error ? cause.message : "Could not load workspaces"))
-      .finally(() => setLoading(false));
-  }, [token]);
 
   async function createWorkspace(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -80,7 +80,7 @@ function WorkspacePage({ token }: { token: string }) {
     setCreating(true);
     try {
       const workspace = await api<Workspace>("/workspaces", "POST", { name }, token);
-      setWorkspaces((current) => [...current, workspace]);
+      addWorkspace(workspace);
       setName("");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not create workspace");
@@ -90,9 +90,11 @@ function WorkspacePage({ token }: { token: string }) {
   }
 
   return (
-    <main className="mx-auto max-w-3xl p-6 sm:pt-12">
+    <main className="page-content mx-auto max-w-3xl p-6 sm:pt-12">
       <h1 className="text-3xl font-semibold">Workspaces</h1>
+      <p className="page-intro">Spaces you own or collaborate in.</p>
       {loading && <p className="mt-6">Loading…</p>}
+      {workspacesError && <p role="alert" className="mt-6 text-red-700">{workspacesError}</p>}
       {error && <p role="alert" className="mt-6 text-red-700">{error}</p>}
       {!loading && user?.account_type === "manager" && (
         <form className="mt-8 flex gap-2" onSubmit={createWorkspace}>
@@ -101,7 +103,7 @@ function WorkspacePage({ token }: { token: string }) {
           <button className="rounded bg-slate-900 px-4 py-2 text-white disabled:opacity-50" disabled={creating}>{creating ? "Creating…" : "Create"}</button>
         </form>
       )}
-      {!loading && <ul className="mt-8 space-y-3">{workspaces.map((workspace) => <li className="rounded border p-4" key={workspace.id}><Link className="font-semibold underline" to={`/app/workspaces/${workspace.id}/documents`}>{workspace.name}</Link><span className="ml-3 text-sm text-slate-600">{workspace.role}</span>{workspace.role === "manager" && <Link className="ml-3 underline" to={`/app/workspaces/${workspace.id}/users`}>Manage members</Link>}</li>)}</ul>}
+      {!loading && <ul className="workspace-list mt-8 space-y-3">{workspaces.map((workspace) => <li className="rounded border p-4" key={workspace.id}><Link className="font-semibold underline" to={`/app/workspaces/${workspace.id}/documents`}>{workspace.name}</Link><span className="ml-3 text-sm text-slate-600">{workspace.role}</span>{workspace.role === "manager" && <Link className="ml-3 underline" to={`/app/workspaces/${workspace.id}/users`}>Manage members</Link>}</li>)}</ul>}
       {!loading && workspaces.length === 0 && <p className="mt-6 text-slate-600">No workspaces yet.</p>}
     </main>
   );
@@ -181,7 +183,7 @@ function WorkspaceMembers({ token }: { token: string }) {
     } finally { setBusy(false); }
   }
 
-  return <main className="mx-auto max-w-3xl p-6 sm:pt-12">
+  return <main className="page-content mx-auto max-w-3xl p-6 sm:pt-12">
     <h1 className="mt-6 text-3xl font-semibold">Workspace members</h1>
     <p className="mt-2 text-slate-600">Search registered collaborators by email, or enter a complete email manually.</p>
     {error && <p role="alert" className="mt-4 text-red-700">{error}</p>}
@@ -205,48 +207,143 @@ function WorkspaceMembers({ token }: { token: string }) {
   </main>;
 }
 
+function NavIcon({ kind }: { kind: "inbox" | "workspaces" | "document" }) {
+  return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {kind === "inbox" && <><path d="M4 4h16l2 11v5H2v-5L4 4Z" /><path d="M2 15h6l2 3h4l2-3h6" /></>}
+    {kind === "workspaces" && <><rect x="3" y="3" width="8" height="8" rx="1.5" /><rect x="13" y="3" width="8" height="8" rx="1.5" /><rect x="3" y="13" width="8" height="8" rx="1.5" /><rect x="13" y="13" width="8" height="8" rx="1.5" /></>}
+    {kind === "document" && <><path d="M6 2h9l4 4v16H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z" /><path d="M14 2v5h5M8 12h8M8 16h8" /></>}
+  </svg>;
+}
+
+function InboxPage() {
+  return <main className="page-content mx-auto max-w-3xl p-6 sm:pt-12">
+    <h1 className="text-3xl font-semibold">Inbox</h1>
+    <div className="empty-state mt-8">
+      <NavIcon kind="inbox" />
+      <h2 className="mt-4 text-lg font-medium">Nothing here yet</h2>
+      <p className="mt-2 text-slate-600">Inbox is a placeholder. Notifications are planned for a later phase.</p>
+    </div>
+  </main>;
+}
+
 function AuthenticatedLayout({ token, onLogout }: { token: string; onLogout: () => void }) {
   const location = useLocation();
   const [user, setUser] = useState<User | null>(null);
   const [error, setError] = useState("");
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [workspacesLoading, setWorkspacesLoading] = useState(true);
+  const [workspacesError, setWorkspacesError] = useState("");
+  const [documentsByWorkspace, setDocumentsByWorkspace] = useState<Record<number, Document[]>>({});
+  const [documentLoading, setDocumentLoading] = useState<Record<number, boolean>>({});
+  const [documentErrors, setDocumentErrors] = useState<Record<number, string>>({});
+  const [expanded, setExpanded] = useState<Record<number, boolean>>({});
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+
   useEffect(() => {
     let active = true;
     api<User>("/auth/me", "GET", undefined, token)
       .then((account) => { if (active) setUser(account); })
       .catch((cause) => { if (active) setError(cause instanceof Error ? cause.message : "Could not load account"); });
+    api<Workspace[]>("/workspaces", "GET", undefined, token)
+      .then((items) => { if (active) setWorkspaces(items); })
+      .catch((cause) => { if (active) setWorkspacesError(cause instanceof Error ? cause.message : "Could not load workspaces"); })
+      .finally(() => { if (active) setWorkspacesLoading(false); });
     return () => { active = false; };
   }, [token]);
 
-  const parts = location.pathname.split("/").filter(Boolean);
-  const workspaceId = parts[2];
-  const workspacePath = `/app/workspaces/${workspaceId}/documents`;
-  const crumbs: { label: string; to?: string }[] = [{ label: "Workspaces", to: workspaceId ? "/app" : undefined }];
-  if (workspaceId) {
-    const isDocuments = parts[3] === "documents" && !parts[4];
-    crumbs.push({ label: `Workspace ${workspaceId}`, to: isDocuments ? undefined : workspacePath });
-    if (parts[3] === "users") crumbs.push({ label: "Members" });
-    if (parts[4]) crumbs.push({ label: `Document ${parts[4]}` });
+  async function refreshDocuments(id: number) {
+    setDocumentLoading((current) => ({ ...current, [id]: true }));
+    setDocumentErrors((current) => ({ ...current, [id]: "" }));
+    try {
+      const documents = await api<Document[]>(`/workspaces/${id}/documents`, "GET", undefined, token);
+      setDocumentsByWorkspace((current) => ({ ...current, [id]: documents }));
+    } catch (cause) {
+      setDocumentErrors((current) => ({ ...current, [id]: cause instanceof Error ? cause.message : "Could not load documents" }));
+    } finally {
+      setDocumentLoading((current) => ({ ...current, [id]: false }));
+    }
   }
 
-  return <>
-    <header className="border-b px-6 py-3">
-      <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2">
-        <Link className="text-xl font-semibold" to="/app">AciseColabora</Link>
-        <div className="flex flex-wrap items-center gap-3 text-sm">
-          {user && <span className="break-all text-slate-600">{user.email} · {user.account_type}</span>}
-          <button type="button" className="underline" onClick={onLogout}>Sign out</button>
-        </div>
-      </div>
-    </header>
-    <nav className="mx-auto max-w-3xl px-6 pt-4" aria-label="Breadcrumb">
-      <ol className="flex flex-wrap gap-2 text-sm">{crumbs.map((crumb, index) => <li key={index} className="flex gap-2">
-        {index > 0 && <span aria-hidden="true">/</span>}
-        {crumb.to ? <Link className="underline" to={crumb.to}>{crumb.label}</Link> : <span aria-current="page">{crumb.label}</span>}
-      </li>)}</ol>
-    </nav>
-    {error && <p role="alert" className="mx-auto max-w-3xl px-6 pt-4 text-red-700">{error}</p>}
-    {user ? <Outlet context={user} /> : !error && <p className="mx-auto max-w-3xl px-6 pt-4">Loading account…</p>}
-  </>;
+  const parts = location.pathname.split("/").filter(Boolean);
+  const workspaceId = parts[1] === "workspaces" ? Number(parts[2]) : null;
+  const documentId = parts[3] === "documents" && parts[4] ? Number(parts[4]) : null;
+  const activeWorkspace = workspaces.find((item) => item.id === workspaceId);
+  const activeDocument = workspaceId && documentId ? documentsByWorkspace[workspaceId]?.find((item) => item.id === documentId) : null;
+  const workspacePath = `/app/workspaces/${workspaceId}/documents`;
+  const isInbox = parts[1] === "inbox";
+  const crumbs: { label: string; to?: string }[] = isInbox
+    ? [{ label: "Inbox" }]
+    : [{ label: "Workspaces", to: workspaceId ? "/app" : undefined }];
+  if (workspaceId) {
+    crumbs.push({ label: activeWorkspace?.name ?? `Workspace ${workspaceId}`, to: documentId || parts[3] === "users" ? workspacePath : undefined });
+    if (parts[3] === "users") crumbs.push({ label: "Members" });
+    if (documentId) crumbs.push({ label: activeDocument?.title ?? `Document ${documentId}` });
+  }
+
+  useEffect(() => {
+    if (workspaceId) {
+      setExpanded((current) => ({ ...current, [workspaceId]: true }));
+      void refreshDocuments(workspaceId);
+    }
+  }, [workspaceId, token]);
+
+  useEffect(() => { setMobileOpen(false); }, [location.pathname]);
+  useEffect(() => {
+    if (!mobileOpen) return;
+    closeButtonRef.current?.focus();
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") { setMobileOpen(false); menuButtonRef.current?.focus(); } };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [mobileOpen]);
+
+  function toggleWorkspace(id: number) {
+    const opening = !expanded[id];
+    setExpanded((current) => ({ ...current, [id]: opening }));
+    if (opening) void refreshDocuments(id);
+  }
+
+  return <div className="app-shell">
+    {mobileOpen && <button className="sidebar-scrim" type="button" aria-label="Close navigation" onClick={() => { setMobileOpen(false); menuButtonRef.current?.focus(); }} />}
+    <aside id="app-sidebar" className={`app-sidebar${mobileOpen ? " is-open" : ""}`} aria-label="Workspace navigation">
+      <div className="sidebar-brand"><Link to="/app" aria-label="AciseColabora home"><span className="brand-mark">D</span><span>AciseColabora<span className="brand-dot">.</span></span></Link><button ref={closeButtonRef} className="sidebar-close" type="button" onClick={() => { setMobileOpen(false); menuButtonRef.current?.focus(); }} aria-label="Close navigation"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M4 4 16 16M16 4 4 16" /></svg></button></div>
+      <nav aria-label="Main navigation">
+        <Link className={`nav-item${isInbox ? " is-active" : ""}`} aria-current={isInbox ? "page" : undefined} to="/app/inbox"><NavIcon kind="inbox" />Inbox</Link>
+        <Link className={`nav-item${location.pathname === "/app" ? " is-active" : ""}`} aria-current={location.pathname === "/app" ? "page" : undefined} to="/app"><NavIcon kind="workspaces" />Workspaces</Link>
+      </nav>
+      <div className="sidebar-section-title">YOUR WORKSPACES</div>
+      {workspacesLoading && <p className="sidebar-hint">Loading workspaces…</p>}
+      {workspacesError && <p role="alert" className="sidebar-hint text-red-700">{workspacesError}</p>}
+      {!workspacesLoading && workspaces.length === 0 && <p className="sidebar-hint">No workspaces yet.</p>}
+      <ul className="sidebar-workspaces">{workspaces.map((workspace) => {
+        const open = !!expanded[workspace.id];
+        const active = workspace.id === workspaceId;
+        return <li key={workspace.id}>
+          <div className={`workspace-nav-row${active ? " is-active" : ""}`}>
+            <button type="button" className={`expand-button${open ? " is-open" : ""}`} aria-label={`${open ? "Collapse" : "Expand"} ${workspace.name}`} aria-expanded={open} aria-controls={`workspace-documents-${workspace.id}`} onClick={() => toggleWorkspace(workspace.id)}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="m5 3 5 5-5 5" /></svg></button>
+            <Link className="workspace-nav-link" to={`/app/workspaces/${workspace.id}/documents`}>{workspace.name}</Link>
+          </div>
+          <ul id={`workspace-documents-${workspace.id}`} className="sidebar-documents" hidden={!open}>
+            {documentLoading[workspace.id] && <li className="sidebar-hint">Loading documents…</li>}
+            {documentErrors[workspace.id] && <li role="alert" className="sidebar-hint text-red-700">{documentErrors[workspace.id]}</li>}
+            {!documentLoading[workspace.id] && !documentErrors[workspace.id] && documentsByWorkspace[workspace.id]?.length === 0 && <li className="sidebar-hint">No accessible documents</li>}
+            {documentsByWorkspace[workspace.id]?.map((document) => <li key={document.id}><Link className={`document-nav-link${document.id === documentId && active ? " is-active" : ""}`} aria-current={document.id === documentId && active ? "page" : undefined} to={`/app/workspaces/${workspace.id}/documents/${document.id}`}><NavIcon kind="document" /><span>{document.title}</span></Link></li>)}
+          </ul>
+        </li>;
+      })}</ul>
+      <div className="sidebar-footer">Phase 1 · REST workspace</div>
+    </aside>
+    <div className="app-main">
+      <header className="app-header">
+        <button ref={menuButtonRef} type="button" className="mobile-menu-button" aria-label="Open navigation" aria-controls="app-sidebar" aria-expanded={mobileOpen} onClick={() => setMobileOpen(true)}><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" /></svg></button>
+        <nav className="breadcrumbs" aria-label="Breadcrumb"><ol>{crumbs.map((crumb, index) => <li key={`${index}-${crumb.label}`}>{index > 0 && <span className="breadcrumb-separator" aria-hidden="true">/</span>}{crumb.to ? <Link to={crumb.to}>{crumb.label}</Link> : <span aria-current="page">{crumb.label}</span>}</li>)}</ol></nav>
+        <div className="header-account">{user && <span className="account-email" title={user.email}>{user.email}</span>}<button type="button" onClick={onLogout}>Sign out</button></div>
+      </header>
+      {error && <p role="alert" className="shell-error text-red-700">{error}</p>}
+      {user ? <Outlet context={{ user, workspaces, workspacesLoading, workspacesError, addWorkspace: (workspace: Workspace) => setWorkspaces((current) => [...current, workspace]), refreshDocuments } satisfies ShellContext} /> : !error && <p className="shell-loading">Loading account…</p>}
+    </div>
+  </div>;
 }
 
 export default function App() {
@@ -257,6 +354,7 @@ export default function App() {
       <Route path="/register" element={<AuthPage mode="register" onLogin={setToken} />} />
       <Route path="/app" element={token ? <AuthenticatedLayout token={token} onLogout={() => setToken(null)} /> : <Navigate to="/login" replace />}>
         <Route index element={<WorkspacePage token={token ?? ""} />} />
+        <Route path="inbox" element={<InboxPage />} />
         <Route path="workspaces/:workspaceId/documents" element={<DocumentList token={token ?? ""} />} />
         <Route path="workspaces/:workspaceId/users" element={<WorkspaceMembers token={token ?? ""} />} />
         <Route path="workspaces/:workspaceId/documents/:documentId" element={<DocumentEditor token={token ?? ""} />} />
