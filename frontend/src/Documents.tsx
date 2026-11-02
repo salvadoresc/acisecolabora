@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, type Document, type Workspace } from "./api";
+import { VersionHistory } from "./VersionHistory";
 
 export function DocumentList({ token }: { token: string }) {
   const { workspaceId } = useParams();
@@ -118,7 +119,7 @@ export function DocumentEditor({ token }: { token: string }) {
       <Link className="underline" to={`/app/workspaces/${workspaceId}/documents`}>← Documents</Link>
       {error && <p role="alert" className="mt-6 text-red-700">{error}</p>}
       {!document && !error && <p className="mt-6">Loading…</p>}
-      {document && (
+      {document && <>
         <form className="mt-6 space-y-4" onSubmit={save}>
           <label className="block">Title
             <input className="mt-1 w-full rounded border p-2" maxLength={120} required readOnly={!canEdit} value={title} onChange={(event) => setTitle(event.target.value)} />
@@ -133,7 +134,12 @@ export function DocumentEditor({ token }: { token: string }) {
             {document.role === "admin" && <button className="text-red-700 underline" type="button" onClick={() => void remove()}>Delete</button>}
           </div>
         </form>
-      )}
+        <VersionHistory path={path} token={token} document={document} onRestored={(updated) => {
+          setDocument(updated);
+          setTitle(updated.title);
+          setContent(updated.content);
+        }} />
+      </>}
     </main>
   );
 }

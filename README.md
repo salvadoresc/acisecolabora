@@ -1,6 +1,6 @@
 # AciseColabora
 
-Phase 1, Block 2 of the AciseColabora project. This checkpoint provides accounts, workspaces, plain-text documents and individual document grants. Version history, restoration and real-time editing are not implemented yet.
+Phase 1, Block 3 of the AciseColabora project. This checkpoint provides accounts, workspaces, plain-text documents, individual grants, immutable content versions, comparison, restoration and audit logs. Real-time editing is not implemented yet.
 
 ## Local startup
 
@@ -34,7 +34,13 @@ An active workspace membership alone does not grant document access. Managers ow
 
 `POST /workspaces/{id}/documents` creates a document. `GET /workspaces/{id}/documents` lists visible documents. `GET`, `PATCH` and `DELETE /workspaces/{id}/documents/{document_id}` read, edit and delete a document. `PATCH` accepts `expected_revision` plus `title` or `content`. The API rejects attempts to set `workspace_id`, `created_by` or a role in document requests.
 
-Run backend tests with `docker compose run --rm backend python -m pytest -q` after the local stack has started. The tests use an isolated SQLite database; the deployment migration is checked separately against PostgreSQL. The API requires `JWT_SECRET` from the environment. `.env.example` contains local-only values and must not be used as a production secret file. Audit rows record document create/edit/delete and grant changes; immutable content versions are planned for Block 3.
+## Versions and audit
+
+Creating a document stores version 1. Every successful edit, including a title-only edit, appends one version in the same transaction as the document update and audit row. `GET /workspaces/{id}/documents/{document_id}/versions` lists metadata; `GET .../versions/{version_id}` reads content; `GET .../diff?from=1&to=2` returns a plain-text unified diff. Anyone with `read`, `edit` or `admin` document access can list, read and compare versions. `POST .../restore/{version_id}` requires `edit` or `admin` and a body containing `expected_revision`; it appends a new version linked to the source version. The workspace owner has implicit `admin` access. Stale edits and restores return 409 without a version or audit row.
+
+The migration snapshots the current content of every pre-existing document as version 1. Earlier edits cannot be reconstructed. For the snapshot author it uses the most recent `document.edit` audit actor when available, otherwise the document creator; this is best-effort attribution because earlier title-only edits were not distinguished. The snapshot is dated at migration time. `Document.revision` remains the concurrency token and may differ from `version_number` on migrated documents. Versions are append-only; no endpoint updates or deletes them. `GET /workspaces/{id}/audit` is restricted to the workspace owner and shows create, edit, restore, grant change and delete actions with actor, resource and timestamp.
+
+Run backend tests with `docker compose run --rm backend python -m pytest -q` after the local stack has started. The tests use an isolated SQLite database; the deployment migration is checked separately against PostgreSQL. The API requires `JWT_SECRET` from the environment. `.env.example` contains local-only values and must not be used as a production secret file.
 
 ## Optional Ubuntu LAN deployment
 

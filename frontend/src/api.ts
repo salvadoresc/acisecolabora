@@ -15,6 +15,15 @@ export type Document = {
   created_at: string;
   updated_at: string;
 };
+export type VersionSummary = {
+  id: number;
+  version_number: number;
+  author_id: number;
+  created_at: string;
+  source_version_id: number | null;
+};
+export type DocumentVersion = VersionSummary & { content: string };
+export type VersionDiff = { from_version: number; to_version: number; diff: string };
 
 export async function api<T>(path: string, method = "GET", body?: object, token?: string): Promise<T> {
   const response = await fetch(`/api${path}`, {
