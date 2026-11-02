@@ -55,6 +55,11 @@ class MemberResponse(BaseModel):
     status: Literal["active", "inactive"]
 
 
+class UserSuggestion(BaseModel):
+    id: int
+    email: EmailStr
+
+
 DocumentRole = Literal["read", "edit", "admin"]
 
 

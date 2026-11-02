@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
@@ -8,7 +8,7 @@ from app.auth import get_current_user
 from app.authorization import require_workspace_access
 from app.database import get_db
 from app.models import AuditLog, User, Workspace, WorkspaceMember
-from app.schemas import AuditResponse, MemberAdd, MemberResponse, WorkspaceCreate, WorkspaceResponse
+from app.schemas import AuditResponse, MemberAdd, MemberResponse, UserSuggestion, WorkspaceCreate, WorkspaceResponse
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 
@@ -120,6 +120,35 @@ def add_member(
     db.add(AuditLog(workspace_id=workspace_id, actor_id=user.id, action="member.add", resource_type="user", resource_id=account.id))
     db.commit()
     return MemberResponse(user_id=account.id, email=account.email, account_type=account.account_type, status="active")
+
+
+@router.get("/{workspace_id}/users/search", response_model=list[UserSuggestion])
+def search_collaborators(
+    workspace_id: int,
+    email: Annotated[str, Query(min_length=3, max_length=320)],
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[UserSuggestion]:
+    require_workspace_access(db, user, workspace_id, manager_only=True)
+    prefix = email.strip().lower()
+    if len(prefix) < 3:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Enter at least three characters")
+    escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    accounts = db.scalars(
+        select(User)
+        .outerjoin(
+            WorkspaceMember,
+            and_(WorkspaceMember.user_id == User.id, WorkspaceMember.workspace_id == workspace_id),
+        )
+        .where(
+            User.account_type == "collaborator",
+            User.email.ilike(f"{escaped}%", escape="\\"),
+            or_(WorkspaceMember.id.is_(None), WorkspaceMember.status == "inactive"),
+        )
+        .order_by(User.email)
+        .limit(10)
+    ).all()
+    return [UserSuggestion(id=account.id, email=account.email) for account in accounts]
 
 
 @router.delete("/{workspace_id}/users/{member_id}", status_code=status.HTTP_204_NO_CONTENT)

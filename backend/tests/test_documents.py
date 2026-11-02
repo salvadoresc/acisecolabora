@@ -302,6 +302,12 @@ def test_share_by_email_requires_document_admin_and_active_target(client: TestCl
     assert client.put(path, headers=owner, json={"email": "share-admin@example.com", "role": "admin"}).status_code == 200
     assert client.put(path, headers=admin, json={"email": "share-reader@example.com", "role": "read"}).status_code == 200
     assert client.put(path, headers=reader, json={"email": "share-admin@example.com", "role": "edit"}).status_code == 403
+    changed = client.put(f"/workspaces/{space}/documents/{doc_id}/permissions/{reader_id}", headers=admin, json={"role": "edit"})
+    assert changed.status_code == 200 and changed.json()["role"] == "edit"
+    assert client.get(f"/workspaces/{space}/documents/{doc_id}", headers=reader).json()["role"] == "edit"
+    assert client.put(f"/workspaces/{space}/documents/{doc_id}/permissions/{admin_id}", headers=reader, json={"role": "read"}).status_code == 403
+    assert client.put(f"/workspaces/{space}/documents/{doc_id}/permissions/{reader_id}", headers=admin, json={"role": "admin"}).json()["role"] == "admin"
+    assert client.get(f"/workspaces/{space}/documents/{doc_id}", headers=reader).json()["role"] == "admin"
     assert client.put(f"/workspaces/{other_space}/documents/{doc_id}/permissions/by-email", headers=outsider, json={"email": "share-reader@example.com", "role": "admin"}).status_code == 404
     assert client.delete(f"/workspaces/{space}/users/{reader_id}", headers=owner).status_code == 204
     assert client.put(path, headers=admin, json={"email": "share-reader@example.com", "role": "read"}).status_code == 404

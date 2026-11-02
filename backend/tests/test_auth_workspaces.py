@@ -124,3 +124,30 @@ def test_initial_migration_creates_tables(tmp_path, monkeypatch):
     engine = create_engine(f"sqlite+pysqlite:///{db_path.as_posix()}")
     assert {"users", "workspaces", "workspace_members", "audit_logs", "documents", "document_permissions", "document_versions"}.issubset(inspect(engine).get_table_names())
     engine.dispose()
+
+
+def test_collaborator_search_is_scoped_limited_and_manager_only(client: TestClient, db_engine):
+    owner = register(client, "search-owner@example.com", "manager")
+    register(client, "other-owner@example.com", "manager")
+    active = register(client, "alex-active@example.com")
+    a = auth(client, "search-owner@example.com")
+    b = auth(client, "other-owner@example.com")
+    c = auth(client, "alex-active@example.com")
+    space = client.post("/workspaces", headers=a, json={"name": "Search"}).json()["id"]
+    client.post(f"/workspaces/{space}/users", headers=a, json={"email": active["email"]})
+    with Session(db_engine) as db:
+        db.add_all(User(email=f"alex-{index:02d}@example.com", password_hash="test", account_type="collaborator") for index in range(12))
+        db.commit()
+    path = f"/workspaces/{space}/users/search"
+    assert client.get(f"{path}?email=alex").status_code == 401
+    assert client.get(f"{path}?email=alex", headers=b).status_code == 404
+    assert client.get(f"{path}?email=alex", headers=c).status_code == 403
+    assert client.get(f"{path}?email=al", headers=a).status_code == 422
+    assert client.get(f"{path}?email=%25%25%25", headers=a).json() == []
+    results = client.get(f"{path}?email=ALEX", headers=a)
+    assert results.status_code == 200
+    assert len(results.json()) == 10
+    assert all(item["email"].startswith("alex-") for item in results.json())
+    assert all(set(item) == {"id", "email"} for item in results.json())
+    assert client.delete(f"/workspaces/{space}/users/{active['id']}", headers=a).status_code == 204
+    assert client.get(f"{path}?email=alex-active", headers=a).json() == [{"id": active["id"], "email": active["email"]}]
