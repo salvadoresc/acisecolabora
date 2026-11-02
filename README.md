@@ -1,6 +1,6 @@
 # AciseColabora
 
-Phase 1, Block 1 of the AciseColabora project. This checkpoint provides account registration, login, workspace membership and access control. Documents and versions are not implemented yet.
+Phase 1, Block 2 of the AciseColabora project. This checkpoint provides accounts, workspaces, plain-text documents and individual document grants. Version history, restoration and real-time editing are not implemented yet.
 
 ## Local startup
 
@@ -18,7 +18,23 @@ The local Compose stack runs `alembic upgrade head` in a one-shot migration serv
 
 Register at `/register` as a manager or collaborator, then sign in. Account type is fixed at registration. A manager can create workspaces; manager authority applies only to spaces they own. A collaborator registers separately and does not see a workspace until its owner adds their email using `POST /workspaces/{id}/users` in Swagger. Only the owner can list, add or remove workspace users. Removed memberships become inactive and lose access. Tokens expire after eight hours and remain in browser memory, so refreshing the page requires signing in again.
 
-Run backend tests with `docker compose run --rm backend python -m pytest -q` after the local stack has started. The tests use an isolated SQLite database; the deployment migration is checked separately against PostgreSQL. The API requires `JWT_SECRET` from the environment. `.env.example` contains local-only values and must not be used as a production secret file.
+## Documents and permissions
+
+Open a workspace from the React list to create or view documents. The editor saves plain text explicitly. Every edit includes the revision last loaded; a stale revision returns HTTP 409 and the user must reload before saving. A document always belongs to its original workspace. Delete is a soft delete, so the document disappears from normal reads while its audit record remains.
+
+| Action | Workspace owner | Active collaborator with read | edit | admin |
+| --- | --- | --- | --- | --- |
+| List/read granted documents | Yes, all | Yes | Yes | Yes |
+| Create document | Yes | No | No | No |
+| Edit document | Yes | No | Yes | Yes |
+| Manage document grants | Yes | No | No | Yes |
+| Delete document | Yes | No | No | Yes |
+
+An active workspace membership alone does not grant document access. Managers own only their own workspaces; collaborators need a document grant. Grants can be managed through `GET`, `PUT /{user_id}` and `DELETE /{user_id}` under `/workspaces/{id}/documents/{document_id}/permissions`. The target must be an active collaborator in the same workspace. The React editor shows editing and deletion actions according to the API-reported role; the backend enforces every check. Grant management in React is deferred to the later share dialog.
+
+`POST /workspaces/{id}/documents` creates a document. `GET /workspaces/{id}/documents` lists visible documents. `GET`, `PATCH` and `DELETE /workspaces/{id}/documents/{document_id}` read, edit and delete a document. `PATCH` accepts `expected_revision` plus `title` or `content`. The API rejects attempts to set `workspace_id`, `created_by` or a role in document requests.
+
+Run backend tests with `docker compose run --rm backend python -m pytest -q` after the local stack has started. The tests use an isolated SQLite database; the deployment migration is checked separately against PostgreSQL. The API requires `JWT_SECRET` from the environment. `.env.example` contains local-only values and must not be used as a production secret file. Audit rows record document create/edit/delete and grant changes; immutable content versions are planned for Block 3.
 
 ## Optional Ubuntu LAN deployment
 

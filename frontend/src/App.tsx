@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { api, type AccountType, type LoginResponse, type User, type Workspace } from "./api";
+import { DocumentEditor, DocumentList } from "./Documents";
 
 function AuthPage({ mode, onLogin }: { mode: "login" | "register"; onLogin: (token: string) => void }) {
   const navigate = useNavigate();
@@ -97,7 +98,7 @@ function WorkspacePage({ token, onLogout }: { token: string; onLogout: () => voi
           <button className="rounded bg-slate-900 px-4 py-2 text-white">Create</button>
         </form>
       )}
-      {!loading && <ul className="mt-8 space-y-3">{workspaces.map((workspace) => <li className="rounded border p-4" key={workspace.id}><strong>{workspace.name}</strong><span className="ml-3 text-sm text-slate-600">{workspace.role}</span></li>)}</ul>}
+      {!loading && <ul className="mt-8 space-y-3">{workspaces.map((workspace) => <li className="rounded border p-4" key={workspace.id}><Link className="font-semibold underline" to={`/app/workspaces/${workspace.id}/documents`}>{workspace.name}</Link><span className="ml-3 text-sm text-slate-600">{workspace.role}</span></li>)}</ul>}
       {!loading && workspaces.length === 0 && <p className="mt-6 text-slate-600">No workspaces yet.</p>}
     </main>
   );
@@ -110,6 +111,8 @@ export default function App() {
       <Route path="/login" element={<AuthPage mode="login" onLogin={setToken} />} />
       <Route path="/register" element={<AuthPage mode="register" onLogin={setToken} />} />
       <Route path="/app" element={token ? <WorkspacePage token={token} onLogout={() => setToken(null)} /> : <Navigate to="/login" replace />} />
+      <Route path="/app/workspaces/:workspaceId/documents" element={token ? <DocumentList token={token} /> : <Navigate to="/login" replace />} />
+      <Route path="/app/workspaces/:workspaceId/documents/:documentId" element={token ? <DocumentEditor token={token} /> : <Navigate to="/login" replace />} />
       <Route path="*" element={<Navigate to={token ? "/app" : "/login"} replace />} />
     </Routes>
   );
