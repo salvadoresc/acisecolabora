@@ -3,6 +3,7 @@ export type AccountType = "manager" | "collaborator";
 export type User = { id: number; email: string; account_type: AccountType };
 export type Workspace = { id: number; name: string; owner_id: number; role: AccountType };
 export type Member = { user_id: number; email: string; account_type: AccountType; status: "active" | "inactive" };
+export type UserSuggestion = { id: number; email: string };
 export type DocumentPermission = { user_id: number; email: string; role: DocumentRole };
 export type LoginResponse = { access_token: string; token_type: "bearer" };
 export type DocumentRole = "read" | "edit" | "admin";
@@ -38,7 +39,14 @@ export async function api<T>(path: string, method = "GET", body?: object, token?
   });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
-    throw new Error(typeof data.detail === "string" ? data.detail : "Request failed");
+    const detail = typeof data.detail === "string" ? data.detail : "Request failed";
+    const messages: Record<number, string> = {
+      401: "Your session is missing or expired. Sign in again.",
+      403: "You do not have permission for this action.",
+      404: "This item was not found or you no longer have access.",
+      409: detail,
+    };
+    throw new Error(messages[response.status] ?? detail);
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
