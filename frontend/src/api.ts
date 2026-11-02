@@ -2,6 +2,8 @@ export type AccountType = "manager" | "collaborator";
 
 export type User = { id: number; email: string; account_type: AccountType };
 export type Workspace = { id: number; name: string; owner_id: number; role: AccountType };
+export type Member = { user_id: number; email: string; account_type: AccountType; status: "active" | "inactive" };
+export type DocumentPermission = { user_id: number; email: string; role: DocumentRole };
 export type LoginResponse = { access_token: string; token_type: "bearer" };
 export type DocumentRole = "read" | "edit" | "admin";
 export type Document = {

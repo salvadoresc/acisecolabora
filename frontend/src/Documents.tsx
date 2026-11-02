@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, type Document, type Workspace } from "./api";
 import { VersionHistory } from "./VersionHistory";
+import { DocumentSharing } from "./DocumentSharing";
 
 export function DocumentList({ token }: { token: string }) {
   const { workspaceId } = useParams();
@@ -11,6 +12,7 @@ export function DocumentList({ token }: { token: string }) {
   const [title, setTitle] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
 
   useEffect(() => {
     setLoading(true);
@@ -28,11 +30,14 @@ export function DocumentList({ token }: { token: string }) {
   async function createDocument(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
+    setCreating(true);
     try {
       const document = await api<Document>(`/workspaces/${workspaceId}/documents`, "POST", { title }, token);
       navigate(`/app/workspaces/${workspaceId}/documents/${document.id}`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not create document");
+    } finally {
+      setCreating(false);
     }
   }
 
@@ -46,7 +51,7 @@ export function DocumentList({ token }: { token: string }) {
         <form className="mt-8 flex gap-2" onSubmit={createDocument}>
           <label className="sr-only" htmlFor="new-document-title">Document title</label>
           <input id="new-document-title" className="min-w-0 flex-1 rounded border p-2" placeholder="Document title" maxLength={120} required value={title} onChange={(event) => setTitle(event.target.value)} />
-          <button className="rounded bg-slate-900 px-4 py-2 text-white">Create</button>
+          <button className="rounded bg-slate-900 px-4 py-2 text-white disabled:opacity-50" disabled={creating}>{creating ? "Creating…" : "Create"}</button>
         </form>
       )}
       {!loading && <ul className="mt-8 space-y-3">{documents.map((document) => (
@@ -69,9 +74,12 @@ export function DocumentEditor({ token }: { token: string }) {
   const [content, setContent] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [notice, setNotice] = useState("");
 
   async function loadDocument() {
     setError("");
+    setNotice("");
     setDocument(null);
     try {
       const item = await api<Document>(path, "GET", undefined, token);
@@ -90,13 +98,16 @@ export function DocumentEditor({ token }: { token: string }) {
     if (!document) return;
     setSaving(true);
     setError("");
+    setNotice("");
     try {
       const updated = await api<Document>(path, "PATCH", { title, content, expected_revision: document.revision }, token);
       setDocument(updated);
       setTitle(updated.title);
       setContent(updated.content);
+      setNotice("Document saved.");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not save document");
+      const message = cause instanceof Error ? cause.message : "Could not save document";
+      setError(message.includes("reload before saving") ? `${message}. Your unsaved text is still here.` : message);
     } finally {
       setSaving(false);
     }
@@ -105,11 +116,14 @@ export function DocumentEditor({ token }: { token: string }) {
   async function remove() {
     if (!document || !window.confirm("Delete this document?")) return;
     setError("");
+    setDeleting(true);
     try {
       await api<void>(path, "DELETE", undefined, token);
       navigate(`/app/workspaces/${workspaceId}/documents`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not delete document");
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -118,6 +132,7 @@ export function DocumentEditor({ token }: { token: string }) {
     <main className="mx-auto max-w-3xl p-6 sm:pt-12">
       <Link className="underline" to={`/app/workspaces/${workspaceId}/documents`}>← Documents</Link>
       {error && <p role="alert" className="mt-6 text-red-700">{error}</p>}
+      {notice && <p role="status" className="mt-4 text-green-700">{notice}</p>}
       {!document && !error && <p className="mt-6">Loading…</p>}
       {document && <>
         <form className="mt-6 space-y-4" onSubmit={save}>
@@ -128,10 +143,10 @@ export function DocumentEditor({ token }: { token: string }) {
             <textarea className="mt-1 min-h-80 w-full rounded border p-2 font-mono" readOnly={!canEdit} value={content} onChange={(event) => setContent(event.target.value)} />
           </label>
           <p className="text-sm text-slate-600">{document.role} access · revision {document.revision}</p>
-          <div className="flex gap-4">
+          <div className="flex flex-wrap gap-4">
             {canEdit && <button className="rounded bg-slate-900 px-4 py-2 text-white disabled:opacity-50" disabled={saving}>{saving ? "Saving…" : "Save"}</button>}
-            <button className="underline" type="button" onClick={() => void loadDocument()}>Reload</button>
-            {document.role === "admin" && <button className="text-red-700 underline" type="button" onClick={() => void remove()}>Delete</button>}
+            <button className="underline" type="button" onClick={() => { if ((title !== document.title || content !== document.content) && !window.confirm("Discard unsaved changes and reload?")) return; void loadDocument(); }}>Reload</button>
+            {document.role === "admin" && <button className="text-red-700 underline disabled:opacity-50" type="button" disabled={deleting} onClick={() => void remove()}>{deleting ? "Deleting…" : "Delete"}</button>}
           </div>
         </form>
         <VersionHistory path={path} token={token} document={document} onRestored={(updated) => {
@@ -139,6 +154,7 @@ export function DocumentEditor({ token }: { token: string }) {
           setTitle(updated.title);
           setContent(updated.content);
         }} />
+        {document.role === "admin" && <DocumentSharing path={path} token={token} />}
       </>}
     </main>
   );
