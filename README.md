@@ -1,6 +1,10 @@
 # AciseColabora
 
-Phase 1, Block 3 of the AciseColabora project. This checkpoint provides accounts, workspaces, plain-text documents, individual grants, immutable content versions, comparison, restoration and audit logs. Real-time editing is not implemented yet.
+Phase 1 of the AciseColabora project. AciseColabora provides accounts, workspaces, plain-text documents, individual grants, immutable content versions, comparison, restoration and audit logs. Real-time editing is reserved for Phase 2.
+
+## Requirements and architecture
+
+Docker with Compose is required for the documented startup command. The stack uses Python 3.11+, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL, React, TypeScript, Vite and Tailwind CSS. [ARCHITECTURE.md](ARCHITECTURE.md) explains authorization and trade-offs; [the ER diagram](docs/ER.md) shows the actual tables. `.env.example` contains development-only examples; use a private, untracked `.env` with independent secrets for deployment.
 
 ## Local startup
 
@@ -16,7 +20,7 @@ The local Compose stack runs `alembic upgrade head` in a one-shot migration serv
 
 ## Accounts and workspaces
 
-Register at `/register` as a manager or collaborator, then sign in. Account type is fixed at registration. A manager can create workspaces; manager authority applies only to spaces they own. A collaborator registers separately and does not see a workspace until its owner adds their email using `POST /workspaces/{id}/users` in Swagger. Only the owner can list, add or remove workspace users. Removed memberships become inactive and lose access. Tokens expire after eight hours and remain in browser memory, so refreshing the page requires signing in again.
+Register at `/register` as a manager or collaborator, then sign in. Account type is fixed at registration. A manager can create workspaces; manager authority applies only to spaces they own. A collaborator registers separately and does not see a workspace until its owner adds their email in **Manage members**. Only the owner can list, add or remove workspace users. Removed memberships become inactive and lose access. Tokens expire after eight hours and remain in browser memory, so refreshing the page requires signing in again. No demo account is preloaded; register your own test accounts.
 
 ## Documents and permissions
 
@@ -30,7 +34,7 @@ Open a workspace from the React list to create or view documents. The editor sav
 | Manage document grants | Yes | No | No | Yes |
 | Delete document | Yes | No | No | Yes |
 
-An active workspace membership alone does not grant document access. Managers own only their own workspaces; collaborators need a document grant. Grants can be managed through `GET`, `PUT /{user_id}` and `DELETE /{user_id}` under `/workspaces/{id}/documents/{document_id}/permissions`. The target must be an active collaborator in the same workspace. The React editor shows editing and deletion actions according to the API-reported role; the backend enforces every check. Grant management in React is deferred to the later share dialog.
+An active workspace membership alone does not grant document access. Managers own only their own workspaces; collaborators need a document grant. Grants can be managed through `GET`, `PUT /{user_id}`, `PUT /by-email` and `DELETE /{user_id}` under `/workspaces/{id}/documents/{document_id}/permissions`. The target must be an active collaborator in the same workspace. The React **Share document** section allows an admin to set a grant by email or revoke it. The backend enforces every check; hiding buttons in React is only a usability aid.
 
 `POST /workspaces/{id}/documents` creates a document. `GET /workspaces/{id}/documents` lists visible documents. `GET`, `PATCH` and `DELETE /workspaces/{id}/documents/{document_id}` read, edit and delete a document. `PATCH` accepts `expected_revision` plus `title` or `content`. The API rejects attempts to set `workspace_id`, `created_by` or a role in document requests.
 
@@ -40,7 +44,23 @@ Creating a document stores version 1. Every successful edit, including a title-o
 
 The migration snapshots the current content of every pre-existing document as version 1. Earlier edits cannot be reconstructed. For the snapshot author it uses the most recent `document.edit` audit actor when available, otherwise the document creator; this is best-effort attribution because earlier title-only edits were not distinguished. The snapshot is dated at migration time. `Document.revision` remains the concurrency token and may differ from `version_number` on migrated documents. Versions are append-only; no endpoint updates or deletes them. `GET /workspaces/{id}/audit` is restricted to the workspace owner and shows create, edit, restore, grant change and delete actions with actor, resource and timestamp.
 
-Run backend tests with `docker compose run --rm backend python -m pytest -q` after the local stack has started. The tests use an isolated SQLite database; the deployment migration is checked separately against PostgreSQL. The API requires `JWT_SECRET` from the environment. `.env.example` contains local-only values and must not be used as a production secret file.
+## Verification
+
+Run backend tests, build the frontend and check dependencies with:
+
+```sh
+docker compose run --rm backend python -m pytest -q
+docker compose run --rm frontend npm run build
+docker compose run --rm frontend npm audit --audit-level=high
+```
+
+The tests use isolated SQLite databases; check the deployment migration separately against PostgreSQL with `docker compose -f compose.deploy.yml run --rm --no-deps backend alembic current` and `alembic check`. The API requires `JWT_SECRET` from the environment. The test suite covers permissions, workspace isolation, conflicts, history, restore, audit and soft deletion. Swagger is also available at `/docs` locally and `/api/docs` behind the deployment proxy.
+
+## Walkthrough and limitations
+
+Register a manager and a collaborator. The manager creates a workspace, adds the collaborator by email, creates a document and grants read, edit or admin in **Share document**. The collaborator can then see the document. Save two revisions, compare them in **Version history**, and restore an earlier one; the restore creates a new version. The owner can inspect the audit API at `GET /workspaces/{id}/audit`.
+
+Version history stores content, not historical titles. A title-only save still appends a content snapshot. Existing documents migrated from Block 2 receive only a snapshot of their current content. There is no invitation email, password reset, token refresh, per-user audit UI, rich text or public HTTPS deployment. The LAN address is private. The UI uses a responsive wrapping layout rather than a sidebar; keyboard and small-screen visual checks should be performed in a real browser before an external demo.
 
 ## Optional Ubuntu LAN deployment
 

@@ -21,6 +21,12 @@ AciseColabora is a multi-workspace document app with manager/collaborator accoun
 - `document_versions`: id, document_id, version_number, content, author_id, created_at, source_version_id nullable; unique(document_id,version_number). Never update or delete versions.
 - `audit_logs`: id, workspace_id, actor_id, action, resource_type, resource_id, created_at, details_json (minimal metadata, no secrets).
 
+## Phase 1 implementation notes
+
+The implemented schema is shown in [the ER diagram](docs/ER.md). It follows the model above except that `audit_logs.details_json` is absent: audit rows record actor, action, resource and timestamp, without request bodies or document content. This avoids storing another copy of sensitive content. `documents.revision` is the optimistic concurrency token; `document_versions.version_number` is the history sequence. The values can differ for documents that predate the version migration. The migration stores one snapshot of each existing document's current content; it cannot recover earlier edits.
+
+Collaborators register their own account and the workspace owner adds the email. The owner alone manages workspace membership. A document admin may set a document grant by email, but the API checks that the recipient is already an active collaborator in the same workspace. Membership alone never exposes a document. The React client keeps the eight-hour JWT in memory, so a refresh requires a new login. This avoids browser-persistent token storage but does not provide a refresh-token flow.
+
 ### Membership and role assumptions
 - An account's selected type is fixed at registration for this project; do not allow a user to self-upgrade through a protected endpoint.
 - A manager may create a workspace and add/invite members to that workspace. Implement invitation as manager-created users or a simple invite workflow; document the chosen flow.
