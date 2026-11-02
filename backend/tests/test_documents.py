@@ -314,6 +314,47 @@ def test_share_by_email_requires_document_admin_and_active_target(client: TestCl
     assert client.get(f"/workspaces/{space}/documents/{doc_id}", headers=reader).status_code == 404
 
 
+def test_document_permission_search_only_returns_active_eligible_members(client: TestClient):
+    _, owner = account(client, "eligible-owner@example.com", "manager")
+    _, other_owner = account(client, "eligible-other-owner@example.com", "manager")
+    _, admin = account(client, "document-admin@example.com")
+    _, viewer = account(client, "document-viewer@example.com")
+    candidate_id, candidate = account(client, "eligible-candidate@example.com")
+    account(client, "eligible-granted@example.com")
+    inactive_id, _ = account(client, "eligible-inactive@example.com")
+    account(client, "eligible-outside@example.com")
+    account(client, "eligible-pending@example.com")
+    space = workspace(client, owner, "Search permissions")
+    other_space = workspace(client, other_owner, "Other search")
+    for email in ("document-admin@example.com", "document-viewer@example.com", "eligible-candidate@example.com", "eligible-granted@example.com", "eligible-inactive@example.com"):
+        add_member(client, space, owner, email)
+    add_member(client, other_space, other_owner, "eligible-outside@example.com")
+    assert client.delete(f"/workspaces/{space}/users/{inactive_id}", headers=owner).status_code == 204
+    assert client.post(f"/workspaces/{space}/invitations", headers=owner, json={"email": "eligible-pending@example.com"}).status_code == 201
+    document_id = client.post(f"/workspaces/{space}/documents", headers=owner, json={"title": "Search"}).json()["id"]
+    base = f"/workspaces/{space}/documents/{document_id}/permissions"
+    assert client.put(f"{base}/by-email", headers=owner, json={"email": "document-admin@example.com", "role": "admin"}).status_code == 200
+    assert client.put(f"{base}/by-email", headers=owner, json={"email": "document-viewer@example.com", "role": "read"}).status_code == 200
+    assert client.put(f"{base}/by-email", headers=owner, json={"email": "eligible-granted@example.com", "role": "edit"}).status_code == 200
+
+    search = f"{base}/search?email=eligible"
+    assert client.get(search).status_code == 401
+    assert client.get(search, headers=viewer).status_code == 403
+    assert client.get(search, headers=candidate).status_code == 404
+    assert client.get(search, headers=other_owner).status_code == 404
+    assert client.get(f"/workspaces/{other_space}/documents/{document_id}/permissions/search?email=eligible", headers=other_owner).status_code == 404
+    assert client.get(f"{base}/search?email=el", headers=owner).status_code == 422
+    assert client.get(f"{base}/search?email=%25%25%25", headers=owner).json() == []
+    assert client.get(search, headers=admin).json() == [{"id": candidate_id, "email": "eligible-candidate@example.com"}]
+    assert client.put(f"{base}/by-email", headers=admin, json={"email": "eligible-outside@example.com", "role": "admin"}).status_code == 404
+    assert client.put(f"{base}/by-email", headers=admin, json={"email": "eligible-pending@example.com", "role": "read"}).status_code == 404
+    assert client.get(f"/workspaces/{space}/documents/{document_id}", headers=candidate).status_code == 404
+    granted = client.put(f"{base}/by-email", headers=admin, json={"email": "eligible-candidate@example.com", "role": "read"})
+    assert granted.status_code == 200 and granted.json()["role"] == "read"
+    assert client.get(search, headers=admin).json() == []
+    assert client.get(f"/workspaces/{space}/documents/{document_id}", headers=candidate).status_code == 200
+
+
 def test_soft_delete_keeps_history_and_audit_but_hides_every_route(client: TestClient, db_engine):
     _, owner = account(client, "deleted-owner@example.com", "manager")
     space = workspace(client, owner, "Deleted")

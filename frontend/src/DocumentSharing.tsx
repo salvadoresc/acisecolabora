@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, type DocumentPermission, type DocumentRole } from "./api";
+import { api, type DocumentPermission, type DocumentRole, type UserSuggestion } from "./api";
 
 export function DocumentSharing({ path, token, onChanged }: { path: string; token: string; onChanged: () => Promise<void> }) {
   const [grants, setGrants] = useState<DocumentPermission[]>([]);
@@ -10,6 +10,10 @@ export function DocumentSharing({ path, token, onChanged }: { path: string; toke
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [suggestions, setSuggestions] = useState<UserSuggestion[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState("");
+  const [showSuggestions, setShowSuggestions] = useState(true);
 
   useEffect(() => {
     let active = true;
@@ -21,6 +25,26 @@ export function DocumentSharing({ path, token, onChanged }: { path: string; toke
     return () => { active = false; };
   }, [path, token]);
 
+  useEffect(() => {
+    const prefix = email.trim();
+    if (!showSuggestions || prefix.length < 3) {
+      setSuggestions([]);
+      setSearching(false);
+      setSearchError("");
+      return;
+    }
+    let active = true;
+    setSearching(true);
+    setSuggestions([]);
+    const timer = window.setTimeout(() => {
+      api<UserSuggestion[]>(`${path}/permissions/search?email=${encodeURIComponent(prefix)}`, "GET", undefined, token)
+        .then((items) => { if (active) { setSuggestions(items); setSearchError(""); } })
+        .catch((cause) => { if (active) setSearchError(cause instanceof Error ? cause.message : "Could not search workspace members"); })
+        .finally(() => { if (active) setSearching(false); });
+    }, 250);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [email, path, showSuggestions, token]);
+
   async function grant(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
@@ -31,6 +55,7 @@ export function DocumentSharing({ path, token, onChanged }: { path: string; toke
       setGrants((items) => [...items.filter((item) => item.user_id !== result.user_id), result]);
       setDraftRoles((roles) => ({ ...roles, [result.user_id]: result.role }));
       setEmail("");
+      setShowSuggestions(false);
       setNotice(`${result.role} access saved for ${result.email}.`);
       await onChanged();
     } catch (cause) {
@@ -76,7 +101,7 @@ export function DocumentSharing({ path, token, onChanged }: { path: string; toke
     {notice && <p role="status" className="mt-4 text-green-700">{notice}</p>}
     <form className="mt-4 flex flex-wrap items-end gap-2" onSubmit={grant}>
       <label className="min-w-48 flex-1">Collaborator email
-        <input className="mt-1 w-full rounded border p-2" type="email" required value={email} onChange={(event) => setEmail(event.target.value)} />
+        <input className="mt-1 w-full rounded border p-2" type="email" required value={email} onChange={(event) => { setEmail(event.target.value); setShowSuggestions(true); }} />
       </label>
       <label>Access
         <select className="mt-1 block rounded border p-2" value={role} onChange={(event) => setRole(event.target.value as DocumentRole)}>
@@ -85,6 +110,12 @@ export function DocumentSharing({ path, token, onChanged }: { path: string; toke
       </label>
       <button className="rounded bg-slate-900 px-4 py-2 text-white disabled:opacity-50" disabled={busy}>{busy ? "Saving…" : "Save access"}</button>
     </form>
+    {searching && <p role="status" className="mt-2 text-sm">Searching active members…</p>}
+    {searchError && <p role="alert" className="mt-2 text-sm text-red-700">{searchError}</p>}
+    {showSuggestions && !searching && !searchError && email.trim().length >= 3 && suggestions.length === 0 && <p className="mt-2 text-sm text-slate-600">No eligible members found. You can still enter an email manually.</p>}
+    {showSuggestions && suggestions.length > 0 && <ul className="mt-2 rounded border" aria-label="Eligible workspace members">{suggestions.map((suggestion) => <li key={suggestion.id}>
+      <button type="button" className="w-full px-3 py-2 text-left hover:bg-slate-100 focus:bg-slate-100" onClick={() => { setEmail(suggestion.email); setShowSuggestions(false); }}>{suggestion.email}</button>
+    </li>)}</ul>}
     {loading ? <p className="mt-4">Loading permissions…</p> : <ul className="mt-4 space-y-2">{grants.map((grant) => <li className="flex flex-wrap items-center justify-between gap-2 rounded border p-3" key={grant.user_id}>
       <span className="break-all">{grant.email} <span className="text-sm text-slate-600">(current: {grant.role})</span></span>
       <div className="flex flex-wrap items-center gap-2">

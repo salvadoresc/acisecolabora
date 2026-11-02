@@ -3,7 +3,7 @@ from difflib import unified_diff
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, select, update
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user
@@ -20,6 +20,7 @@ from app.schemas import (
     PermissionResponse,
     PermissionSet,
     RestoreRequest,
+    UserSuggestion,
     VersionResponse,
     VersionSummary,
 )
@@ -298,6 +299,35 @@ def list_permissions(
         .order_by(User.email)
     ).all()
     return [PermissionResponse(user_id=grant.user_id, email=account.email, role=grant.role) for grant, account in rows]
+
+
+@router.get("/{document_id}/permissions/search", response_model=list[UserSuggestion])
+def search_eligible_members(
+    workspace_id: int,
+    document_id: int,
+    email: Annotated[str, Query(min_length=3, max_length=320)],
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[UserSuggestion]:
+    require_document_access(db, user, workspace_id, document_id, "admin")
+    prefix = email.strip().lower()
+    if len(prefix) < 3:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Enter at least three characters")
+    escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    accounts = db.scalars(
+        select(User)
+        .join(WorkspaceMember, and_(WorkspaceMember.user_id == User.id, WorkspaceMember.workspace_id == workspace_id))
+        .outerjoin(DocumentPermission, and_(DocumentPermission.user_id == User.id, DocumentPermission.document_id == document_id))
+        .where(
+            User.account_type == "collaborator",
+            WorkspaceMember.status == "active",
+            DocumentPermission.id.is_(None),
+            User.email.ilike(f"{escaped}%", escape="\\"),
+        )
+        .order_by(User.email)
+        .limit(10)
+    ).all()
+    return [UserSuggestion(id=account.id, email=account.email) for account in accounts]
 
 
 @router.put("/{document_id}/permissions/by-email", response_model=PermissionResponse)
