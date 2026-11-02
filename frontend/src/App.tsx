@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useOutletContext, useParams } from "react-router-dom";
-import { api, type AccountType, type Document, type LoginResponse, type Member, type User, type UserSuggestion, type Workspace } from "./api";
+import { api, type AccountType, type Document, type Inbox, type InboxNotification, type LoginResponse, type Member, type User, type UserSuggestion, type Workspace, type WorkspaceInvitation } from "./api";
 import { DocumentEditor, DocumentList } from "./Documents";
 
 export type ShellContext = {
@@ -9,6 +9,8 @@ export type ShellContext = {
   workspacesLoading: boolean;
   workspacesError: string;
   addWorkspace: (workspace: Workspace) => void;
+  refreshWorkspaces: () => Promise<void>;
+  refreshNotificationCount: () => Promise<void>;
   refreshDocuments: (workspaceId: number) => Promise<void>;
 };
 
@@ -123,7 +125,9 @@ function WorkspacePage({ token }: { token: string }) {
 function WorkspaceMembers({ token }: { token: string }) {
   const { workspaceId } = useParams();
   const path = `/workspaces/${workspaceId}/users`;
+  const invitationsPath = `/workspaces/${workspaceId}/invitations`;
   const [members, setMembers] = useState<Member[]>([]);
+  const [invitations, setInvitations] = useState<WorkspaceInvitation[]>([]);
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -138,12 +142,15 @@ function WorkspaceMembers({ token }: { token: string }) {
     let active = true;
     setLoading(true);
     setError("");
-    api<Member[]>(path, "GET", undefined, token)
-      .then((items) => { if (active) setMembers(items); })
+    Promise.all([
+      api<Member[]>(path, "GET", undefined, token),
+      api<WorkspaceInvitation[]>(invitationsPath, "GET", undefined, token),
+    ])
+      .then(([items, sent]) => { if (active) { setMembers(items); setInvitations(sent); } })
       .catch((cause) => { if (active) setError(cause instanceof Error ? cause.message : "Could not load members"); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [path, token]);
+  }, [path, invitationsPath, token]);
 
   useEffect(() => {
     const prefix = email.trim();
@@ -164,19 +171,33 @@ function WorkspaceMembers({ token }: { token: string }) {
     return () => { active = false; window.clearTimeout(timer); };
   }, [email, path, showSuggestions, token]);
 
-  async function add(event: FormEvent<HTMLFormElement>) {
+  async function invite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      const member = await api<Member>(path, "POST", { email }, token);
-      setMembers((items) => [...items.filter((item) => item.user_id !== member.user_id), member]);
+      const invitation = await api<WorkspaceInvitation>(invitationsPath, "POST", { email }, token);
+      setInvitations((items) => [invitation, ...items]);
       setEmail("");
       setShowSuggestions(false);
-      setNotice(`${member.email} added to this workspace.`);
+      setNotice(`Invitation sent to ${invitation.invitee_email}. Access begins only after acceptance.`);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not add member");
+      setError(cause instanceof Error ? cause.message : "Could not send invitation");
+    } finally { setBusy(false); }
+  }
+
+  async function cancelInvitation(invitation: WorkspaceInvitation) {
+    if (!window.confirm(`Cancel the invitation for ${invitation.invitee_email}?`)) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const updated = await api<WorkspaceInvitation>(`${invitationsPath}/${invitation.id}/cancel`, "POST", undefined, token);
+      setInvitations((items) => items.map((item) => item.id === updated.id ? updated : item));
+      setNotice(`Invitation to ${invitation.invitee_email} cancelled.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not cancel invitation");
     } finally { setBusy(false); }
   }
 
@@ -196,14 +217,14 @@ function WorkspaceMembers({ token }: { token: string }) {
 
   return <main className="page-content mx-auto max-w-3xl p-6 sm:pt-12">
     <h1 className="mt-6 text-3xl font-semibold">Workspace members</h1>
-    <p className="mt-2 text-slate-600">Search registered collaborators by email, or enter a complete email manually.</p>
+    <p className="mt-2 text-slate-600">Invite a registered collaborator by email. They receive access only after accepting in Inbox.</p>
     {error && <p role="alert" className="mt-4 text-red-700">{error}</p>}
     {notice && <p role="status" className="mt-4 text-green-700">{notice}</p>}
     {loading ? <p className="mt-6">Loading members…</p> : <>
-      <form className="mt-6 flex flex-wrap gap-2" onSubmit={add}>
+      <form className="mt-6 flex flex-wrap gap-2" onSubmit={invite}>
         <label className="sr-only" htmlFor="member-email">Collaborator email</label>
         <input id="member-email" className="min-w-0 flex-1 rounded border p-2" type="email" placeholder="Collaborator email" required value={email} onChange={(event) => { setEmail(event.target.value); setShowSuggestions(true); }} />
-        <button className="rounded bg-slate-900 px-4 py-2 text-white disabled:opacity-50" disabled={busy}>{busy ? "Working…" : "Add member"}</button>
+        <button className="rounded bg-slate-900 px-4 py-2 text-white disabled:opacity-50" disabled={busy}>{busy ? "Working…" : "Send invitation"}</button>
       </form>
       {searching && <p role="status" className="mt-2 text-sm">Searching…</p>}
       {searchError && <p role="alert" className="mt-2 text-sm text-red-700">{searchError}</p>}
@@ -214,6 +235,11 @@ function WorkspaceMembers({ token }: { token: string }) {
         <span>{member.email} <span className="text-sm text-slate-600">({member.status})</span></span>
         {member.status === "active" && member.account_type === "collaborator" && <button className="text-red-700 underline disabled:opacity-50" disabled={busy} onClick={() => void remove(member)}>Remove</button>}
       </li>)}</ul>
+      <h2 className="mt-8 text-lg font-semibold">Invitations</h2>
+      {invitations.length === 0 ? <p className="mt-2 text-slate-600">No invitations sent yet.</p> : <ul className="mt-3 space-y-2">{invitations.map((invitation) => <li className="flex flex-wrap items-center justify-between gap-2 rounded border p-3" key={invitation.id}>
+        <span>{invitation.invitee_email} <span className="text-sm text-slate-600">({invitation.status})</span></span>
+        {invitation.status === "pending" && <button type="button" className="text-red-700 underline disabled:opacity-50" disabled={busy} onClick={() => void cancelInvitation(invitation)}>Cancel</button>}
+      </li>)}</ul>}
     </>}
   </main>;
 }
@@ -226,14 +252,79 @@ function NavIcon({ kind }: { kind: "inbox" | "workspaces" | "document" }) {
   </svg>;
 }
 
-function InboxPage() {
+const notificationLabels: Record<string, string> = {
+  "invitation.received": "You were invited to join",
+  "invitation.accepted": "Your invitation was accepted for",
+  "invitation.declined": "Your invitation was declined for",
+  "invitation.cancelled": "An invitation was cancelled for",
+};
+
+function InboxPage({ token }: { token: string }) {
+  const { refreshWorkspaces, refreshNotificationCount } = useOutletContext<ShellContext>();
+  const [inbox, setInbox] = useState<Inbox | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    api<Inbox>("/inbox", "GET", undefined, token)
+      .then((data) => { if (active) setInbox(data); })
+      .catch((cause) => { if (active) setError(cause instanceof Error ? cause.message : "Could not load Inbox"); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [token]);
+
+  async function answer(invitation: WorkspaceInvitation, decision: "accept" | "decline") {
+    setBusyId(invitation.id);
+    setError("");
+    setNotice("");
+    try {
+      const updated = await api<WorkspaceInvitation>(`/inbox/invitations/${invitation.id}/${decision}`, "POST", undefined, token);
+      setInbox((current) => current && { ...current, invitations: current.invitations.map((item) => item.id === updated.id ? updated : item) });
+      setNotice(decision === "accept" ? `You joined ${invitation.workspace_name}.` : `Invitation to ${invitation.workspace_name} declined.`);
+      if (decision === "accept") void refreshWorkspaces();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not respond to invitation");
+    } finally { setBusyId(null); }
+  }
+
+  async function markRead(notification: InboxNotification) {
+    setBusyId(notification.id);
+    setError("");
+    try {
+      const updated = await api<InboxNotification>(`/inbox/notifications/${notification.id}/read`, "POST", undefined, token);
+      setInbox((current) => current && { ...current, notifications: current.notifications.map((item) => item.id === updated.id ? updated : item) });
+      void refreshNotificationCount();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not mark notification as read");
+    } finally { setBusyId(null); }
+  }
+
   return <main className="page-content mx-auto max-w-3xl p-6 sm:pt-12">
     <h1 className="text-3xl font-semibold">Inbox</h1>
-    <div className="empty-state mt-8">
-      <NavIcon kind="inbox" />
-      <h2 className="mt-4 text-lg font-medium">Nothing here yet</h2>
-      <p className="mt-2 text-slate-600">Inbox is a placeholder. Notifications are planned for a later phase.</p>
-    </div>
+    <p className="page-intro">Workspace invitations and activity that needs your attention.</p>
+    {loading && <p role="status" className="mt-6">Loading Inbox…</p>}
+    {error && <p role="alert" className="mt-4 text-red-700">{error}</p>}
+    {notice && <p role="status" className="mt-4 text-green-700">{notice}</p>}
+    {inbox && <>
+      <section className="mt-8" aria-labelledby="invitations-heading">
+        <h2 id="invitations-heading" className="text-lg font-semibold">Invitations</h2>
+        {inbox.invitations.length === 0 ? <p className="mt-3 text-slate-600">No invitations yet.</p> : <ul className="mt-3 space-y-2">{inbox.invitations.map((invitation) => <li className="rounded border p-4" key={invitation.id}>
+          <div className="flex flex-wrap items-center justify-between gap-3"><span><strong>{invitation.workspace_name}</strong> <span className="text-sm text-slate-600">({invitation.status})</span></span>
+            {invitation.status === "pending" && <div className="flex gap-2"><button type="button" className="rounded bg-slate-900 px-3 py-1 disabled:opacity-50" disabled={busyId !== null} onClick={() => void answer(invitation, "accept")}>Accept</button><button type="button" className="rounded border px-3 py-1 disabled:opacity-50" disabled={busyId !== null} onClick={() => void answer(invitation, "decline")}>Decline</button></div>}
+          </div>
+        </li>)}</ul>}
+      </section>
+      <section className="mt-8" aria-labelledby="notifications-heading">
+        <h2 id="notifications-heading" className="text-lg font-semibold">Notifications</h2>
+        {inbox.notifications.length === 0 ? <p className="mt-3 text-slate-600">No notifications yet.</p> : <ul className="mt-3 space-y-2">{inbox.notifications.map((notification) => <li className="flex flex-wrap items-center justify-between gap-3 rounded border p-3" key={notification.id}>
+          <span>{notificationLabels[notification.kind] ?? "Invitation activity in"} <strong>{notification.workspace_name}</strong>{!notification.is_read && <span className="ml-2 text-sm text-slate-600">Unread</span>}</span>
+          {!notification.is_read && <button type="button" className="underline disabled:opacity-50" disabled={busyId !== null} onClick={() => void markRead(notification)}>Mark read</button>}
+        </li>)}</ul>}
+      </section>
+    </>}
   </main>;
 }
 
@@ -244,6 +335,8 @@ function AuthenticatedLayout({ token, onLogout }: { token: string; onLogout: () 
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [workspacesLoading, setWorkspacesLoading] = useState(true);
   const [workspacesError, setWorkspacesError] = useState("");
+  const [notificationCount, setNotificationCount] = useState(0);
+  const [notificationError, setNotificationError] = useState("");
   const [documentsByWorkspace, setDocumentsByWorkspace] = useState<Record<number, Document[]>>({});
   const [documentLoading, setDocumentLoading] = useState<Record<number, boolean>>({});
   const [documentErrors, setDocumentErrors] = useState<Record<number, string>>({});
@@ -263,6 +356,28 @@ function AuthenticatedLayout({ token, onLogout }: { token: string; onLogout: () 
       .finally(() => { if (active) setWorkspacesLoading(false); });
     return () => { active = false; };
   }, [token]);
+
+  useEffect(() => { void refreshNotificationCount(); }, [location.pathname, token]);
+
+  async function refreshWorkspaces() {
+    try {
+      const items = await api<Workspace[]>("/workspaces", "GET", undefined, token);
+      setWorkspaces(items);
+      setWorkspacesError("");
+    } catch (cause) {
+      setWorkspacesError(cause instanceof Error ? cause.message : "Could not load workspaces");
+    }
+  }
+
+  async function refreshNotificationCount() {
+    try {
+      const result = await api<{ count: number }>("/inbox/unread-count", "GET", undefined, token);
+      setNotificationCount(result.count);
+      setNotificationError("");
+    } catch (cause) {
+      setNotificationError(cause instanceof Error ? cause.message : "Could not load notification count");
+    }
+  }
 
   async function refreshDocuments(id: number) {
     setDocumentLoading((current) => ({ ...current, [id]: true }));
@@ -320,12 +435,13 @@ function AuthenticatedLayout({ token, onLogout }: { token: string; onLogout: () 
     <aside id="app-sidebar" className={`app-sidebar${mobileOpen ? " is-open" : ""}`} aria-label="Workspace navigation">
       <div className="sidebar-brand"><Link to="/app" aria-label="AciseColabora home"><span className="brand-mark">D</span><span>AciseColabora<span className="brand-dot">.</span></span></Link><button ref={closeButtonRef} className="sidebar-close" type="button" onClick={() => { setMobileOpen(false); menuButtonRef.current?.focus(); }} aria-label="Close navigation"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M4 4 16 16M16 4 4 16" /></svg></button></div>
       <nav aria-label="Main navigation">
-        <Link className={`nav-item${isInbox ? " is-active" : ""}`} aria-current={isInbox ? "page" : undefined} to="/app/inbox"><NavIcon kind="inbox" />Inbox</Link>
+        <Link className={`nav-item${isInbox ? " is-active" : ""}`} aria-current={isInbox ? "page" : undefined} to="/app/inbox"><NavIcon kind="inbox" />Inbox{notificationCount > 0 && <span className="notification-count" aria-label={`${notificationCount} unread notifications`}>{notificationCount}</span>}</Link>
         <Link className={`nav-item${location.pathname === "/app" ? " is-active" : ""}`} aria-current={location.pathname === "/app" ? "page" : undefined} to="/app"><NavIcon kind="workspaces" />Workspaces</Link>
       </nav>
       <div className="sidebar-section-title">YOUR WORKSPACES</div>
       {workspacesLoading && <p className="sidebar-hint">Loading workspaces…</p>}
       {workspacesError && <p role="alert" className="sidebar-hint text-red-700">{workspacesError}</p>}
+      {notificationError && <p role="alert" className="sidebar-hint text-red-700">{notificationError}</p>}
       {!workspacesLoading && workspaces.length === 0 && <p className="sidebar-hint">No workspaces yet.</p>}
       <ul className="sidebar-workspaces">{workspaces.map((workspace) => {
         const open = !!expanded[workspace.id];
@@ -352,7 +468,7 @@ function AuthenticatedLayout({ token, onLogout }: { token: string; onLogout: () 
         <div className="header-account">{user && <span className="account-email" title={user.email}>{user.email}</span>}<button type="button" onClick={onLogout}>Sign out</button></div>
       </header>
       {error && <p role="alert" className="shell-error text-red-700">{error}</p>}
-      {user ? <Outlet context={{ user, workspaces, workspacesLoading, workspacesError, addWorkspace: (workspace: Workspace) => setWorkspaces((current) => [...current, workspace]), refreshDocuments } satisfies ShellContext} /> : !error && <p className="shell-loading">Loading account…</p>}
+      {user ? <Outlet context={{ user, workspaces, workspacesLoading, workspacesError, addWorkspace: (workspace: Workspace) => setWorkspaces((current) => [...current, workspace]), refreshWorkspaces, refreshNotificationCount, refreshDocuments } satisfies ShellContext} /> : !error && <p className="shell-loading">Loading account…</p>}
       <SiteFooter />
     </div>
   </div>;
@@ -366,7 +482,7 @@ export default function App() {
       <Route path="/register" element={<AuthPage mode="register" onLogin={setToken} />} />
       <Route path="/app" element={token ? <AuthenticatedLayout token={token} onLogout={() => setToken(null)} /> : <Navigate to="/login" replace />}>
         <Route index element={<WorkspacePage token={token ?? ""} />} />
-        <Route path="inbox" element={<InboxPage />} />
+        <Route path="inbox" element={<InboxPage token={token ?? ""} />} />
         <Route path="workspaces/:workspaceId/documents" element={<DocumentList token={token ?? ""} />} />
         <Route path="workspaces/:workspaceId/users" element={<WorkspaceMembers token={token ?? ""} />} />
         <Route path="workspaces/:workspaceId/documents/:documentId" element={<DocumentEditor token={token ?? ""} />} />

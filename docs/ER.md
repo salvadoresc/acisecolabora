@@ -5,6 +5,11 @@ erDiagram
     USERS ||--o{ WORKSPACES : owns
     USERS ||--o{ WORKSPACE_MEMBERS : joins
     WORKSPACES ||--o{ WORKSPACE_MEMBERS : has
+    WORKSPACES ||--o{ WORKSPACE_INVITATIONS : invites
+    USERS ||--o{ WORKSPACE_INVITATIONS : receives
+    WORKSPACES ||--o{ NOTIFICATIONS : concerns
+    USERS ||--o{ NOTIFICATIONS : receives
+    WORKSPACE_INVITATIONS ||--o{ NOTIFICATIONS : generates
     WORKSPACES ||--o{ DOCUMENTS : contains
     USERS ||--o{ DOCUMENTS : creates
     DOCUMENTS ||--o{ DOCUMENT_PERMISSIONS : grants
@@ -34,6 +39,24 @@ erDiagram
         int user_id FK
         string status
         datetime joined_at
+    }
+    WORKSPACE_INVITATIONS {
+        int id PK
+        int workspace_id FK
+        int inviter_id FK
+        int invitee_id FK
+        string status
+        datetime created_at
+        datetime responded_at
+    }
+    NOTIFICATIONS {
+        int id PK
+        int user_id FK
+        int workspace_id FK
+        int invitation_id FK
+        string kind
+        boolean is_read
+        datetime created_at
     }
     DOCUMENTS {
         int id PK
@@ -72,4 +95,4 @@ erDiagram
     }
 ```
 
-`workspace_members` is unique by `(workspace_id, user_id)`, `document_permissions` by `(document_id, user_id)`, and `document_versions` by `(document_id, version_number)`. Document deletion sets `deleted_at`; rows and versions remain for audit. `audit_logs.resource_id` is an integer reference interpreted with `resource_type`, not a foreign key to multiple tables.
+`workspace_members` is unique by `(workspace_id, user_id)`; only pending invitations are unique by `(workspace_id, invitee_id)`. `document_permissions` is unique by `(document_id, user_id)`, and `document_versions` by `(document_id, version_number)`. Document deletion sets `deleted_at`; rows and versions remain for audit. `audit_logs.resource_id` is an integer reference interpreted with `resource_type`, not a foreign key to multiple tables.

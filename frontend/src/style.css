@@ -14,7 +14,7 @@
   --accent: #ffb000;
   --secondary: #77e1c3;
   --danger: #ff9898;
-  --success: #82d2b8;
+  --success: var(--secondary);
 }
 
 html { background: var(--background); }
@@ -35,6 +35,7 @@ a:hover, button.underline:hover { color: var(--accent); }
 .text-red-700 { color: var(--danger); }
 .text-green-700 { color: var(--success); }
 .bg-slate-100 { background: var(--surface); }
+.hover\:bg-slate-100:hover, .focus\:bg-slate-100:focus-visible { background: var(--surface-hover); }
 button.bg-slate-900 { background: var(--action); color: var(--background); font-weight: 600; }
 button.bg-slate-900:hover:not(:disabled) { background: var(--secondary); }
 .brand-dot { color: var(--accent); }
@@ -54,6 +55,7 @@ button.bg-slate-900:hover:not(:disabled) { background: var(--secondary); }
 .nav-item:hover, .workspace-nav-row:hover, .document-nav-link:hover { background: var(--surface-hover); color: var(--text); }
 .nav-item.is-active, .workspace-nav-row.is-active, .document-nav-link.is-active { background: var(--active); color: var(--text); }
 .nav-item.is-active svg, .document-nav-link.is-active svg { color: var(--accent); }
+.notification-count { margin-left: auto; min-width: 20px; border-radius: 999px; background: var(--accent); padding: 1px 5px; color: var(--background); font-size: 11px; font-weight: 700; text-align: center; }
 .nav-item svg, .document-nav-link svg { flex: none; opacity: .9; }
 .sidebar-section-title { margin: 29px 11px 8px; color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .11em; }
 .sidebar-hint { padding: 5px 12px; color: var(--muted); font-size: 12px; }

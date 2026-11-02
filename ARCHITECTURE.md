@@ -29,6 +29,8 @@ Collaborators register their own account and the workspace owner adds the email.
 
 The owner-only `GET /workspaces/{id}/users/search?email=` endpoint suggests registered collaborators by a case-insensitive email prefix of at least three characters. It returns at most ten IDs and emails, excluding active members; it never exposes a general user directory. Document role changes continue to use the existing `PUT .../permissions/{user_id}` endpoint.
 
+Workspace invitations and notifications are separate from documents and versions. The manager sends an invitation to a registered collaborator; a pending invitation grants no membership or document access. Only the invitee can accept or decline. Acceptance creates or reactivates the membership in the same transaction as changing invitation status and recording audit and notification rows. The manager may cancel a pending invitation. A partial unique index allows only one pending invitation per workspace and invitee, while preserving past declined/cancelled invitations. The existing `POST /workspaces/{id}/users` endpoint still directly adds a member for compatibility; the React member form now sends invitations. Inbox counts unread in-app notifications, refreshed on navigation, with no email or real-time delivery.
+
 ### Membership and role assumptions
 - An account's selected type is fixed at registration for this project; do not allow a user to self-upgrade through a protected endpoint.
 - A manager may create a workspace and add/invite members to that workspace. Implement invitation as manager-created users or a simple invite workflow; document the chosen flow.

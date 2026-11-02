@@ -122,7 +122,7 @@ def test_initial_migration_creates_tables(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite+pysqlite:///{db_path.as_posix()}")
     command.upgrade(Config("alembic.ini"), "head")
     engine = create_engine(f"sqlite+pysqlite:///{db_path.as_posix()}")
-    assert {"users", "workspaces", "workspace_members", "audit_logs", "documents", "document_permissions", "document_versions"}.issubset(inspect(engine).get_table_names())
+    assert {"users", "workspaces", "workspace_members", "audit_logs", "documents", "document_permissions", "document_versions", "workspace_invitations", "notifications"}.issubset(inspect(engine).get_table_names())
     engine.dispose()
 
 

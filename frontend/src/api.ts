@@ -4,6 +4,26 @@ export type User = { id: number; email: string; account_type: AccountType };
 export type Workspace = { id: number; name: string; owner_id: number; role: AccountType };
 export type Member = { user_id: number; email: string; account_type: AccountType; status: "active" | "inactive" };
 export type UserSuggestion = { id: number; email: string };
+export type WorkspaceInvitation = {
+  id: number;
+  workspace_id: number;
+  workspace_name: string;
+  invitee_id: number;
+  invitee_email: string;
+  status: "pending" | "accepted" | "declined" | "cancelled";
+  created_at: string;
+  responded_at: string | null;
+};
+export type InboxNotification = {
+  id: number;
+  workspace_id: number;
+  workspace_name: string;
+  invitation_id: number;
+  kind: string;
+  is_read: boolean;
+  created_at: string;
+};
+export type Inbox = { invitations: WorkspaceInvitation[]; notifications: InboxNotification[] };
 export type DocumentPermission = { user_id: number; email: string; role: DocumentRole };
 export type LoginResponse = { access_token: string; token_type: "bearer" };
 export type DocumentRole = "read" | "edit" | "admin";
