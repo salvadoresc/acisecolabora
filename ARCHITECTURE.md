@@ -27,6 +27,8 @@ The implemented schema is shown in [the ER diagram](docs/ER.md). It follows the 
 
 Collaborators register their own account and the workspace owner adds the email. The owner alone manages workspace membership. A document admin may set a document grant by email, but the API checks that the recipient is already an active collaborator in the same workspace. Membership alone never exposes a document. The React client keeps the eight-hour JWT in memory, so a refresh requires a new login. This avoids browser-persistent token storage but does not provide a refresh-token flow.
 
+The owner-only `GET /workspaces/{id}/users/search?email=` endpoint suggests registered collaborators by a case-insensitive email prefix of at least three characters. It returns at most ten IDs and emails, excluding active members; it never exposes a general user directory. Document role changes continue to use the existing `PUT .../permissions/{user_id}` endpoint.
+
 ### Membership and role assumptions
 - An account's selected type is fixed at registration for this project; do not allow a user to self-upgrade through a protected endpoint.
 - A manager may create a workspace and add/invite members to that workspace. Implement invitation as manager-created users or a simple invite workflow; document the chosen flow.

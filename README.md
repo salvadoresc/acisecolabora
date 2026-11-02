@@ -20,7 +20,7 @@ The local Compose stack runs `alembic upgrade head` in a one-shot migration serv
 
 ## Accounts and workspaces
 
-Register at `/register` as a manager or collaborator, then sign in. Account type is fixed at registration. A manager can create workspaces; manager authority applies only to spaces they own. A collaborator registers separately and does not see a workspace until its owner adds their email in **Manage members**. Only the owner can list, add or remove workspace users. Removed memberships become inactive and lose access. Tokens expire after eight hours and remain in browser memory, so refreshing the page requires signing in again. No demo account is preloaded; register your own test accounts.
+Register at `/register` as a manager or collaborator, then sign in. Account type is fixed at registration. A manager can create workspaces; manager authority applies only to spaces they own. A collaborator registers separately and does not see a workspace until its owner adds their email in **Manage members**. The owner can search registered collaborators by email prefix (at least three characters, at most ten suggestions), select one, or still enter a full email manually. Only the owner can search, list, add or remove workspace users. Removed memberships become inactive and lose access. The shared header shows the signed-in user, Sign out and navigation breadcrumbs. Tokens expire after eight hours and remain in browser memory, so refreshing the page requires signing in again. No demo account is preloaded; register your own test accounts.
 
 ## Documents and permissions
 
@@ -34,7 +34,7 @@ Open a workspace from the React list to create or view documents. The editor sav
 | Manage document grants | Yes | No | No | Yes |
 | Delete document | Yes | No | No | Yes |
 
-An active workspace membership alone does not grant document access. Managers own only their own workspaces; collaborators need a document grant. Grants can be managed through `GET`, `PUT /{user_id}`, `PUT /by-email` and `DELETE /{user_id}` under `/workspaces/{id}/documents/{document_id}/permissions`. The target must be an active collaborator in the same workspace. The React **Share document** section allows an admin to set a grant by email or revoke it. The backend enforces every check; hiding buttons in React is only a usability aid.
+An active workspace membership alone does not grant document access. Managers own only their own workspaces; collaborators need a document grant. Grants can be managed through `GET`, `PUT /{user_id}`, `PUT /by-email` and `DELETE /{user_id}` under `/workspaces/{id}/documents/{document_id}/permissions`. The target must be an active collaborator in the same workspace. The React **Share document** section allows an admin to set a grant by email, change an existing role or revoke it. The backend enforces every check; hiding buttons in React is only a usability aid.
 
 `POST /workspaces/{id}/documents` creates a document. `GET /workspaces/{id}/documents` lists visible documents. `GET`, `PATCH` and `DELETE /workspaces/{id}/documents/{document_id}` read, edit and delete a document. `PATCH` accepts `expected_revision` plus `title` or `content`. The API rejects attempts to set `workspace_id`, `created_by` or a role in document requests.
 
