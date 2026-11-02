@@ -12,6 +12,16 @@ export type ShellContext = {
   refreshDocuments: (workspaceId: number) => Promise<void>;
 };
 
+function SiteFooter() {
+  return <footer className="site-footer">
+    <p>© 2026 Emigdio Salvador Corado — Senior WordPress / PHP / Python Engineer · El Salvador, UTC−6.</p>
+    <nav aria-label="Footer links">
+      <a href="https://salvadoresc.com/" target="_blank" rel="noopener noreferrer">Portfolio</a>
+      <a href="https://www.linkedin.com/in/salvadoresc/" target="_blank" rel="noopener noreferrer">LinkedIn</a>
+    </nav>
+  </footer>;
+}
+
 function AuthPage({ mode, onLogin }: { mode: "login" | "register"; onLogin: (token: string) => void }) {
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
@@ -39,7 +49,7 @@ function AuthPage({ mode, onLogin }: { mode: "login" | "register"; onLogin: (tok
     }
   }
 
-  return (
+  return <div className="auth-shell">
     <main className="auth-page mx-auto max-w-md p-6 sm:pt-16">
       <h1 className="text-3xl font-semibold">AciseColabora<span className="brand-dot">.</span></h1>
       <h2 className="mt-8 text-xl font-medium">{mode === "register" ? "Create account" : "Sign in"}</h2>
@@ -65,7 +75,8 @@ function AuthPage({ mode, onLogin }: { mode: "login" | "register"; onLogin: (tok
       </form>
       <p className="mt-6">{mode === "register" ? <Link className="underline" to="/login">Already registered? Sign in</Link> : <Link className="underline" to="/register">Create an account</Link>}</p>
     </main>
-  );
+    <SiteFooter />
+  </div>;
 }
 
 function WorkspacePage({ token }: { token: string }) {
@@ -342,6 +353,7 @@ function AuthenticatedLayout({ token, onLogout }: { token: string; onLogout: () 
       </header>
       {error && <p role="alert" className="shell-error text-red-700">{error}</p>}
       {user ? <Outlet context={{ user, workspaces, workspacesLoading, workspacesError, addWorkspace: (workspace: Workspace) => setWorkspaces((current) => [...current, workspace]), refreshDocuments } satisfies ShellContext} /> : !error && <p className="shell-loading">Loading account…</p>}
+      <SiteFooter />
     </div>
   </div>;
 }
