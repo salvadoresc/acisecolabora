@@ -9,3 +9,21 @@ node_modules/
 dist/
 .coverage
 .DS_Store
+
+
+# Local credentials, caches and temporary artifacts
+*.pem
+*.key
+*.p12
+*.pfx
+*.sqlite
+*.sqlite3
+*.db
+*.log
+*.tmp
+*.bak
+*.tsbuildinfo
+.cache/
+.ruff_cache/
+coverage/
+tmp/
