@@ -116,6 +116,7 @@ class VersionSummary(BaseModel):
     id: int
     version_number: int
     author_id: int
+    author_label: str
     created_at: datetime
     source_version_id: int | None
 

@@ -189,14 +189,18 @@ def test_versions_diff_restore_and_audit(client: TestClient, db_engine):
     base = f"/workspaces/{space}/documents/{document_id}"
     first = client.get(f"{base}/versions", headers=manager).json()
     assert len(first) == 1 and first[0]["version_number"] == 1 and first[0]["author_id"] == manager_id
+    assert first[0]["author_label"] == "history-owner@example.com"
     assert first[0]["source_version_id"] is None
-    assert client.get(f"{base}/versions/{first[0]['id']}", headers=manager).json()["content"] == "first\n"
+    first_detail = client.get(f"{base}/versions/{first[0]['id']}", headers=manager).json()
+    assert first_detail["content"] == "first\n" and first_detail["author_label"] == "history-owner@example.com"
 
     assert client.put(f"{base}/permissions/{editor_id}", headers=manager, json={"role": "edit"}).status_code == 200
     assert client.put(f"{base}/permissions/{reader_id}", headers=manager, json={"role": "read"}).status_code == 200
     edited = client.patch(base, headers=editor, json={"expected_revision": 1, "content": "second\n"})
     assert edited.status_code == 200 and edited.json()["revision"] == 2
-    assert [v["version_number"] for v in client.get(f"{base}/versions", headers=reader).json()] == [1, 2]
+    reader_history = client.get(f"{base}/versions", headers=reader).json()
+    assert [v["version_number"] for v in reader_history] == [1, 2]
+    assert [v["author_label"] for v in reader_history] == ["history-owner@example.com", "history-editor@example.com"]
     assert client.patch(base, headers=editor, json={"expected_revision": 1, "content": "stale"}).status_code == 409
     assert len(client.get(f"{base}/versions", headers=manager).json()) == 2
     changed_title = client.patch(base, headers=manager, json={"expected_revision": 2, "title": "New title"})

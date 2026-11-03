@@ -42,6 +42,7 @@ export type VersionSummary = {
   id: number;
   version_number: number;
   author_id: number;
+  author_label: string;
   created_at: string;
   source_version_id: number | null;
 };

@@ -49,18 +49,19 @@ def clean_title(title: str) -> str:
     return title
 
 
-def version_summary(version: DocumentVersion) -> VersionSummary:
+def version_summary(version: DocumentVersion, author_email: str | None) -> VersionSummary:
     return VersionSummary(
         id=version.id,
         version_number=version.version_number,
         author_id=version.author_id,
+        author_label=author_email or "Usuario no disponible",
         created_at=version.created_at,
         source_version_id=version.source_version_id,
     )
 
 
-def version_response(version: DocumentVersion) -> VersionResponse:
-    return VersionResponse(**version_summary(version).model_dump(), content=version.content)
+def version_response(version: DocumentVersion, author_email: str | None) -> VersionResponse:
+    return VersionResponse(**version_summary(version, author_email).model_dump(), content=version.content)
 
 
 def save_revision(
@@ -199,12 +200,13 @@ def list_versions(
     db: Annotated[Session, Depends(get_db)],
 ) -> list[VersionSummary]:
     require_document_access(db, user, workspace_id, document_id, "read")
-    versions = db.scalars(
-        select(DocumentVersion)
+    rows = db.execute(
+        select(DocumentVersion, User.email)
+        .outerjoin(User, User.id == DocumentVersion.author_id)
         .where(DocumentVersion.document_id == document_id)
         .order_by(DocumentVersion.version_number)
     ).all()
-    return [version_summary(version) for version in versions]
+    return [version_summary(version, author_email) for version, author_email in rows]
 
 
 @router.get("/{document_id}/versions/{version_id}", response_model=VersionResponse)
@@ -216,12 +218,15 @@ def get_version(
     db: Annotated[Session, Depends(get_db)],
 ) -> VersionResponse:
     require_document_access(db, user, workspace_id, document_id, "read")
-    version = db.scalar(
-        select(DocumentVersion).where(DocumentVersion.id == version_id, DocumentVersion.document_id == document_id)
-    )
-    if version is None:
+    row = db.execute(
+        select(DocumentVersion, User.email)
+        .outerjoin(User, User.id == DocumentVersion.author_id)
+        .where(DocumentVersion.id == version_id, DocumentVersion.document_id == document_id)
+    ).one_or_none()
+    if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Version not found")
-    return version_response(version)
+    version, author_email = row
+    return version_response(version, author_email)
 
 
 @router.get("/{document_id}/diff", response_model=DiffResponse)

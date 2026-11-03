@@ -81,7 +81,7 @@ export function VersionHistory({ path, token, document, onRestored }: {
       <ul className="mt-4 space-y-3">{versions.map((version) => (
         <li className="flex flex-wrap items-center gap-3 rounded border p-3" key={version.id}>
           <span className="font-medium">Version {version.version_number}</span>
-          <span className="text-sm text-slate-600">by user {version.author_id} · {new Date(version.created_at).toLocaleString()}</span>
+          <span className="text-sm text-slate-600">by {version.author_label} · {new Date(version.created_at).toLocaleString()}</span>
           {version.source_version_id && <span className="text-sm text-slate-600">restored from version {versions.find((item) => item.id === version.source_version_id)?.version_number}</span>}
           <button className="underline disabled:opacity-50" disabled={busy} type="button" onClick={() => void view(version.id)}>View</button>
           {canRestore && <button className="underline disabled:opacity-50" disabled={busy} type="button" onClick={() => void restore(version)}>Restore</button>}
