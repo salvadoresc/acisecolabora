@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useOutletContext, useParams } from "react-router-dom";
-import { api, type AccountType, type Document, type Inbox, type InboxNotification, type LoginResponse, type Member, type User, type UserSuggestion, type Workspace, type WorkspaceInvitation } from "./api";
+import { api, SESSION_INVALID_EVENT, type AccountType, type Document, type Inbox, type InboxNotification, type LoginResponse, type Member, type User, type UserSuggestion, type Workspace, type WorkspaceInvitation } from "./api";
 import { DocumentEditor, DocumentList } from "./Documents";
+import { readToken, writeToken } from "./session";
 
 export type ShellContext = {
   user: User;
@@ -475,12 +476,26 @@ function AuthenticatedLayout({ token, onLogout }: { token: string; onLogout: () 
 }
 
 export default function App() {
-  const [token, setToken] = useState<string | null>(null);
+  const [token, setToken] = useState<string | null>(readToken);
+
+  function updateToken(value: string | null) {
+    writeToken(value);
+    setToken(value);
+  }
+
+  useEffect(() => {
+    const invalidate = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === readToken()) updateToken(null);
+    };
+    window.addEventListener(SESSION_INVALID_EVENT, invalidate);
+    return () => window.removeEventListener(SESSION_INVALID_EVENT, invalidate);
+  }, []);
+
   return (
     <Routes>
-      <Route path="/login" element={<AuthPage mode="login" onLogin={setToken} />} />
-      <Route path="/register" element={<AuthPage mode="register" onLogin={setToken} />} />
-      <Route path="/app" element={token ? <AuthenticatedLayout token={token} onLogout={() => setToken(null)} /> : <Navigate to="/login" replace />}>
+      <Route path="/login" element={<AuthPage mode="login" onLogin={updateToken} />} />
+      <Route path="/register" element={<AuthPage mode="register" onLogin={updateToken} />} />
+      <Route path="/app" element={token ? <AuthenticatedLayout token={token} onLogout={() => updateToken(null)} /> : <Navigate to="/login" replace />}>
         <Route index element={<WorkspacePage token={token ?? ""} />} />
         <Route path="inbox" element={<InboxPage token={token ?? ""} />} />
         <Route path="workspaces/:workspaceId/documents" element={<DocumentList token={token ?? ""} />} />

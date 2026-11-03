@@ -55,6 +55,30 @@ def add_member(client: TestClient, workspace_id: int, manager: dict[str, str], e
     assert client.post(f"/workspaces/{workspace_id}/users", headers=manager, json={"email": email}).status_code == 201
 
 
+def test_direct_document_access_does_not_reveal_other_documents(client: TestClient):
+    reader_id, reader = account(client, "direct-reader@example.com")
+    _, manager = account(client, "direct-manager@example.com", "manager")
+    space = workspace(client, manager, "Direct access")
+    add_member(client, space, manager, "direct-reader@example.com")
+    allowed = client.post(f"/workspaces/{space}/documents", headers=manager, json={"title": "Allowed"}).json()["id"]
+    private = client.post(f"/workspaces/{space}/documents", headers=manager, json={"title": "Private"}).json()["id"]
+    assert client.put(f"/workspaces/{space}/documents/{allowed}/permissions/{reader_id}", headers=manager, json={"role": "read"}).status_code == 200
+
+    allowed_path = f"/workspaces/{space}/documents/{allowed}"
+    private_path = f"/workspaces/{space}/documents/{private}"
+    assert client.get(allowed_path, headers=reader).status_code == 200
+    denied = client.get(private_path, headers=reader)
+    missing = client.get(f"/workspaces/{space}/documents/999999", headers=reader)
+    assert denied.status_code == missing.status_code == 404
+    assert denied.json() == missing.json() == {"detail": "Document not found"}
+    assert client.get(private_path, headers={"Authorization": "Bearer invalid"}).status_code == 401
+    assert client.patch(allowed_path, headers=reader, json={"expected_revision": 1, "content": "Denied"}).status_code == 403
+    assert client.patch(private_path, headers=reader, json={"expected_revision": 1, "content": "Denied"}).status_code == 404
+    version_id = client.get(f"{private_path}/versions", headers=manager).json()[0]["id"]
+    assert client.post(f"{private_path}/restore/{version_id}", headers=reader, json={"expected_revision": 1}).status_code == 404
+    assert client.get(allowed_path, headers=reader).status_code == 200
+
+
 def test_document_role_matrix_and_isolation(client: TestClient, db_engine):
     _, manager_a = account(client, "owner-a@example.com", "manager")
     _, manager_b = account(client, "owner-b@example.com", "manager")

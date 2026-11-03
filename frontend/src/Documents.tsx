@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useOutletContext, useParams } from "react-router-dom";
-import { api, type Document, type Workspace } from "./api";
+import { api, ApiError, type Document, type Workspace } from "./api";
 import type { ShellContext } from "./App";
 import { VersionHistory } from "./VersionHistory";
 import { DocumentSharing } from "./DocumentSharing";
@@ -72,7 +72,7 @@ export function DocumentList({ token }: { token: string }) {
 
 export function DocumentEditor({ token }: { token: string }) {
   const { workspaceId, documentId } = useParams();
-  const { refreshDocuments } = useOutletContext<ShellContext>();
+  const { refreshDocuments, workspaces } = useOutletContext<ShellContext>();
   const navigate = useNavigate();
   const path = `/workspaces/${workspaceId}/documents/${documentId}`;
   const [document, setDocument] = useState<Document | null>(null);
@@ -82,22 +82,34 @@ export function DocumentEditor({ token }: { token: string }) {
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [notice, setNotice] = useState("");
+  const [unavailable, setUnavailable] = useState(false);
+  const returnPath = workspaces.some((workspace) => String(workspace.id) === workspaceId)
+    ? `/app/workspaces/${workspaceId}/documents`
+    : workspaces[0] ? `/app/workspaces/${workspaces[0].id}/documents` : "/app";
 
-  async function loadDocument() {
+  async function loadDocument(isCurrent: () => boolean = () => true) {
     setError("");
     setNotice("");
     setDocument(null);
+    setUnavailable(false);
     try {
       const item = await api<Document>(path, "GET", undefined, token);
+      if (!isCurrent()) return;
       setDocument(item);
       setTitle(item.title);
       setContent(item.content);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load document");
+      if (!isCurrent()) return;
+      if (cause instanceof ApiError && (cause.status === 403 || cause.status === 404)) setUnavailable(true);
+      else setError(cause instanceof Error ? cause.message : "Could not load document");
     }
   }
 
-  useEffect(() => { void loadDocument(); }, [path, token]);
+  useEffect(() => {
+    let active = true;
+    void loadDocument(() => active);
+    return () => { active = false; };
+  }, [path, token]);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -140,7 +152,12 @@ export function DocumentEditor({ token }: { token: string }) {
     <main className="page-content mx-auto max-w-3xl p-6 sm:pt-12">
       {error && <p role="alert" className="mt-6 text-red-700">{error}</p>}
       {notice && <p role="status" className="mt-4 text-green-700">{notice}</p>}
-      {!document && !error && <p className="mt-6">Loading…</p>}
+      {unavailable && <section role="alert" className="mt-6 rounded border p-5">
+        <h1 className="text-xl font-semibold">No tienes acceso a este documento</h1>
+        <p className="mt-2">No tienes permisos para visualizar este documento o ya no está disponible para tu cuenta</p>
+        <Link className="mt-4 inline-block underline" to={returnPath}>Volver a mis documentos</Link>
+      </section>}
+      {!document && !error && !unavailable && <p className="mt-6">Loading…</p>}
       {document && <>
         <form className="mt-6 space-y-4" onSubmit={save}>
           <label className="block">Title

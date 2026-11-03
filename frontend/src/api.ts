@@ -49,6 +49,17 @@ export type VersionSummary = {
 export type DocumentVersion = VersionSummary & { content: string };
 export type VersionDiff = { from_version: number; to_version: number; diff: string };
 
+export const SESSION_INVALID_EVENT = "acisecolabora:session-invalid";
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 export async function api<T>(path: string, method = "GET", body?: object, token?: string): Promise<T> {
   const response = await fetch(`/api${path}`, {
     method,
@@ -67,7 +78,10 @@ export async function api<T>(path: string, method = "GET", body?: object, token?
       404: "This item was not found or you no longer have access.",
       409: detail,
     };
-    throw new Error(messages[response.status] ?? detail);
+    if (token && response.status === 401 && (detail === "Invalid token" || detail === "Authentication required")) {
+      window.dispatchEvent(new CustomEvent(SESSION_INVALID_EVENT, { detail: token }));
+    }
+    throw new ApiError(response.status, messages[response.status] ?? detail);
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
