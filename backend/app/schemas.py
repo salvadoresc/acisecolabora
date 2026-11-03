@@ -12,6 +12,13 @@ class RegisterRequest(BaseModel):
     account_type: Literal["manager", "collaborator"]
 
 
+class ChangePasswordRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str
+    new_password: str = Field(min_length=12, max_length=128)
+
+
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str
@@ -46,6 +53,13 @@ class WorkspaceResponse(BaseModel):
 
 class MemberAdd(BaseModel):
     email: EmailStr
+
+
+class MemberCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailStr
+    password: str = Field(min_length=12, max_length=128)
 
 
 class MemberResponse(BaseModel):

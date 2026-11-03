@@ -25,7 +25,9 @@ AciseColabora is a multi-workspace document app with manager/collaborator accoun
 
 The implemented schema is shown in [the ER diagram](docs/ER.md). It follows the model above except that `audit_logs.details_json` is absent: audit rows record actor, action, resource and timestamp, without request bodies or document content. This avoids storing another copy of sensitive content. `documents.revision` is the optimistic concurrency token; `document_versions.version_number` is the history sequence. The values can differ for documents that predate the version migration. The migration stores one snapshot of each existing document's current content; it cannot recover earlier edits.
 
-Collaborators register their own account and the workspace owner adds the email. The owner alone manages workspace membership. A document admin may set a document grant by email, but the API checks that the recipient is already an active collaborator in the same workspace. Membership alone never exposes a document. The React client stores the eight-hour JWT per tab in `sessionStorage`, so F5 keeps the session while the token remains valid. Sign out removes the token; a 401 indicating an invalid session requires reauthentication, while 403 and 404 do not end the session. `sessionStorage` is accessible to JavaScript and does not protect against XSS. There is no refresh-token flow.
+Collaborators may register their own account for an invitation, or the workspace owner may create their account directly. The owner alone manages workspace membership. A document admin may set a document grant by email, but the API checks that the recipient is already an active collaborator in the same workspace. Membership alone never exposes a document. The React client stores the eight-hour JWT per tab in `sessionStorage`, so F5 keeps the session while the token remains valid. Sign out removes the token; a 401 indicating an invalid session requires reauthentication, while 403 and 404 do not end the session. `sessionStorage` is accessible to JavaScript and does not protect against XSS. There is no refresh-token flow.
+
+The owner may also create a new collaborator through `POST /workspaces/{id}/users/create`. Authorization runs before email lookup; the account type is fixed server-side. The user, active membership and `member.add` audit event are committed together. Existing emails return 409. The owner supplies an initial password and must deliver it privately; only its Argon2 hash is stored. The existing invitation and direct-add endpoints retain their behavior. Any authenticated user may change their own password through `POST /auth/change-password` after verifying the current password. Previously issued JWTs remain valid until expiry because tokens are not tied to password changes; there is no token revocation or password recovery flow.
 
 The owner-only `GET /workspaces/{id}/users/search?email=` endpoint suggests registered collaborators by a case-insensitive email prefix of at least three characters. It returns at most ten IDs and emails, excluding active members; it never exposes a general user directory. Document role changes continue to use the existing `PUT .../permissions/{user_id}` endpoint.
 
@@ -33,7 +35,7 @@ Workspace invitations and notifications are separate from documents and versions
 
 ### Membership and role assumptions
 - An account's selected type is fixed at registration for this project; do not allow a user to self-upgrade through a protected endpoint.
-- A manager may create a workspace and add/invite members to that workspace. Implement invitation as manager-created users or a simple invite workflow; document the chosen flow.
+- A manager may create a workspace, invite an existing collaborator, or create a new collaborator with active membership. These are separate flows.
 - A collaborator may belong to a workspace only through authorized membership; membership alone does not grant document access.
 - A manager has full document control in a workspace they manage. A collaborator with `admin` on a document can manage that document's grants, but not workspace users.
 - If multiple workspaces per manager are supported, evaluate manager rights relative to the workspace, not account_type alone. For this MVP, the workspace owner is the managing authority.
@@ -50,9 +52,9 @@ Workspace invitations and notifications are separate from documents and versions
 Implement a small `require_document_access(db, user, workspace_id, document_id, min_role)` helper rather than repeating authorization logic in routers. Tests must cover guessed IDs and revoked permissions.
 
 ## REST API (suggested; refine consistently)
-- `POST /auth/register`, `POST /auth/login`, `GET /auth/me`.
+- `POST /auth/register`, `POST /auth/login`, `GET /auth/me`, `POST /auth/change-password`.
 - `POST /workspaces`, `GET /workspaces`, `GET /workspaces/{id}`.
-- `GET /workspaces/{id}/users`, `POST /workspaces/{id}/users` (manager only; clarify user creation/invite behavior).
+- `GET /workspaces/{id}/users`, `POST /workspaces/{id}/users` (add existing), `POST /workspaces/{id}/users/create` (create collaborator); manager only.
 - `GET /workspaces/{id}/documents`, `POST /workspaces/{id}/documents`.
 - `GET /workspaces/{id}/documents/{doc_id}`, `PATCH .../{doc_id}`, `DELETE .../{doc_id}`.
 - `GET .../{doc_id}/permissions`, `PUT .../{doc_id}/permissions/{user_id}`, `DELETE .../{doc_id}/permissions/{user_id}`.

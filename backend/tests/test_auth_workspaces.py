@@ -117,6 +117,77 @@ def test_workspace_isolation_and_manager_authority(client: TestClient, db_engine
     assert actions == ["workspace.create", "workspace.create", "member.add", "member.remove"]
 
 
+def test_manager_creates_collaborator_in_one_workspace(client: TestClient, db_engine):
+    register(client, "owner-a@example.com", "manager")
+    register(client, "owner-b@example.com", "manager")
+    register(client, "existing@example.com")
+    a = auth(client, "owner-a@example.com")
+    b = auth(client, "owner-b@example.com")
+    c = auth(client, "existing@example.com")
+    space_a = client.post("/workspaces", headers=a, json={"name": "A"}).json()["id"]
+    space_b = client.post("/workspaces", headers=b, json={"name": "B"}).json()["id"]
+    path = f"/workspaces/{space_a}/users/create"
+    payload = {"email": "New@Example.com", "password": "initial-password-123"}
+
+    assert client.post(path, json=payload).status_code == 401
+    assert client.post(path, headers=c, json=payload).status_code == 404
+    assert client.post(path, headers=b, json=payload).status_code == 404
+    assert client.post(path, headers=a, json={**payload, "account_type": "manager"}).status_code == 422
+    assert client.post(path, headers=a, json={**payload, "password": "short"}).status_code == 422
+    assert client.post(path, headers=a, json={**payload, "email": "existing@example.com"}).status_code == 409
+    assert client.get(f"/workspaces/{space_a}", headers=c).status_code == 404
+
+    created = client.post(path, headers=a, json=payload)
+    assert created.status_code == 201
+    member = created.json()
+    assert member["email"] == "new@example.com"
+    assert member["account_type"] == "collaborator"
+    assert member["status"] == "active"
+    assert "password" not in member and "password_hash" not in member
+    with Session(db_engine) as db:
+        account = db.get(User, member["user_id"])
+        assert account.password_hash.startswith("$argon2")
+        assert verify_password(payload["password"], account.password_hash)
+        assert db.scalar(select(AuditLog).where(AuditLog.workspace_id == space_a, AuditLog.action == "member.add", AuditLog.resource_id == account.id)) is not None
+
+    assert client.post(path, headers=a, json=payload).status_code == 409
+    with Session(db_engine) as db:
+        assert len(db.scalars(select(User).where(User.email == "new@example.com")).all()) == 1
+        assert len(db.scalars(select(AuditLog).where(AuditLog.workspace_id == space_a, AuditLog.action == "member.add")).all()) == 1
+    login = client.post("/auth/login", json={"email": "new@example.com", "password": payload["password"]})
+    assert login.status_code == 200
+    new_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    assert [space["id"] for space in client.get("/workspaces", headers=new_headers).json()] == [space_a]
+    assert client.get(f"/workspaces/{space_b}", headers=new_headers).status_code == 404
+    assert client.post(path, headers=new_headers, json={"email": "forbidden@example.com", "password": payload["password"]}).status_code == 403
+    document_id = client.post(f"/workspaces/{space_a}/documents", headers=a, json={"title": "Private", "content": "secret"}).json()["id"]
+    assert client.get(f"/workspaces/{space_a}/documents", headers=new_headers).json() == []
+    assert client.get(f"/workspaces/{space_a}/documents/{document_id}", headers=new_headers).status_code == 404
+    assert any(item["user_id"] == member["user_id"] for item in client.get(f"/workspaces/{space_a}/users", headers=a).json())
+
+
+@pytest.mark.parametrize("account_type", ["manager", "collaborator"])
+def test_user_changes_only_own_password(client: TestClient, db_engine, account_type: str):
+    user = register(client, f"{account_type}@example.com", account_type)
+    other = register(client, "other@example.com")
+    headers = auth(client, user["email"])
+    path = "/auth/change-password"
+    body = {"current_password": "a-long-test-password", "new_password": "a-new-long-password"}
+    assert client.post(path, json=body).status_code == 401
+    assert client.post(path, headers=headers, json={**body, "user_id": other["id"]}).status_code == 422
+    assert client.post(path, headers=headers, json={**body, "new_password": "short"}).status_code == 422
+    assert client.post(path, headers=headers, json={**body, "new_password": body["current_password"]}).status_code == 400
+    assert client.post(path, headers=headers, json={**body, "current_password": "incorrect-password"}).status_code == 400
+    changed = client.post(path, headers=headers, json=body)
+    assert changed.status_code == 204 and changed.content == b""
+    assert client.post("/auth/login", json={"email": user["email"], "password": body["current_password"]}).status_code == 401
+    assert client.post("/auth/login", json={"email": user["email"], "password": body["new_password"]}).status_code == 200
+    assert client.get("/auth/me", headers=headers).status_code == 200
+    assert client.post("/auth/login", json={"email": other["email"], "password": body["current_password"]}).status_code == 200
+    with Session(db_engine) as db:
+        assert verify_password(body["new_password"], db.get(User, user["id"]).password_hash)
+
+
 def test_initial_migration_creates_tables(tmp_path, monkeypatch):
     db_path = tmp_path / "migration.db"
     monkeypatch.setenv("DATABASE_URL", f"sqlite+pysqlite:///{db_path.as_posix()}")

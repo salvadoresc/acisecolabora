@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import User
-from app.schemas import LoginRequest, RegisterRequest, TokenResponse, UserResponse
+from app.schemas import ChangePasswordRequest, LoginRequest, RegisterRequest, TokenResponse, UserResponse
 from app.security import create_access_token, decode_access_token, hash_password, verify_password
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -55,6 +55,20 @@ def login(request: LoginRequest, db: Annotated[Session, Depends(get_db)]) -> Tok
     if user is None or not verify_password(request.password, user.password_hash):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid credentials")
     return TokenResponse(access_token=create_access_token(user.id))
+
+
+@router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT)
+def change_password(
+    request: ChangePasswordRequest,
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> None:
+    if not verify_password(request.current_password, user.password_hash):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Current password is incorrect")
+    if verify_password(request.new_password, user.password_hash):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "New password must be different")
+    user.password_hash = hash_password(request.new_password)
+    db.commit()
 
 
 @router.get("/me", response_model=UserResponse)

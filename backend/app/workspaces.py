@@ -2,13 +2,15 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import and_, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user
 from app.authorization import require_workspace_access
 from app.database import get_db
 from app.models import AuditLog, User, Workspace, WorkspaceMember
-from app.schemas import AuditResponse, MemberAdd, MemberResponse, UserSuggestion, WorkspaceCreate, WorkspaceResponse
+from app.schemas import AuditResponse, MemberAdd, MemberCreate, MemberResponse, UserSuggestion, WorkspaceCreate, WorkspaceResponse
+from app.security import hash_password
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 
@@ -120,6 +122,30 @@ def add_member(
     db.add(AuditLog(workspace_id=workspace_id, actor_id=user.id, action="member.add", resource_type="user", resource_id=account.id))
     db.commit()
     return MemberResponse(user_id=account.id, email=account.email, account_type=account.account_type, status="active")
+
+
+@router.post("/{workspace_id}/users/create", response_model=MemberResponse, status_code=status.HTTP_201_CREATED)
+def create_collaborator(
+    workspace_id: int,
+    request: MemberCreate,
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> MemberResponse:
+    require_workspace_access(db, user, workspace_id, manager_only=True)
+    email = str(request.email).lower()
+    if db.scalar(select(User.id).where(User.email == email)) is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Email already registered")
+    account = User(email=email, password_hash=hash_password(request.password), account_type="collaborator")
+    db.add(account)
+    try:
+        db.flush()
+        db.add(WorkspaceMember(workspace_id=workspace_id, user_id=account.id, status="active"))
+        db.add(AuditLog(workspace_id=workspace_id, actor_id=user.id, action="member.add", resource_type="user", resource_id=account.id))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "Email already registered") from None
+    return MemberResponse(user_id=account.id, email=email, account_type="collaborator", status="active")
 
 
 @router.get("/{workspace_id}/users/search", response_model=list[UserSuggestion])

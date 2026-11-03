@@ -82,6 +82,47 @@ function AuthPage({ mode, onLogin }: { mode: "login" | "register"; onLogin: (tok
   </div>;
 }
 
+function ChangePasswordPage({ token }: { token: string }) {
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setNotice("");
+    if (newPassword !== confirmation) {
+      setError("New password and confirmation do not match.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await api<void>("/auth/change-password", "POST", { current_password: currentPassword, new_password: newPassword }, token);
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmation("");
+      setNotice("Password changed. Use the new password for your next sign in.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not change password");
+    } finally { setBusy(false); }
+  }
+
+  return <main className="page-content mx-auto max-w-md p-6 sm:pt-12">
+    <h1 className="text-3xl font-semibold">Change password</h1>
+    {error && <p role="alert" className="mt-4 text-red-700">{error}</p>}
+    {notice && <p role="status" className="mt-4 text-green-700">{notice}</p>}
+    <form className="mt-6 space-y-4" onSubmit={submit}>
+      <label className="block">Current password<input className="mt-1 w-full rounded border p-2" type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label>
+      <label className="block">New password<input className="mt-1 w-full rounded border p-2" type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></label>
+      <label className="block">Confirm new password<input className="mt-1 w-full rounded border p-2" type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={confirmation} onChange={(event) => setConfirmation(event.target.value)} /></label>
+      <button className="rounded bg-slate-900 px-4 py-2 text-white disabled:opacity-50" disabled={busy}>{busy ? "Saving…" : "Change password"}</button>
+    </form>
+  </main>;
+}
+
 function WorkspacePage({ token }: { token: string }) {
   const { user, workspaces, workspacesLoading: loading, workspacesError, addWorkspace } = useOutletContext<ShellContext>();
   const [name, setName] = useState("");
@@ -125,11 +166,15 @@ function WorkspacePage({ token }: { token: string }) {
 
 function WorkspaceMembers({ token }: { token: string }) {
   const { workspaceId } = useParams();
+  const { workspaces } = useOutletContext<ShellContext>();
+  const canManage = workspaces.some((workspace) => workspace.id === Number(workspaceId) && workspace.role === "manager");
   const path = `/workspaces/${workspaceId}/users`;
   const invitationsPath = `/workspaces/${workspaceId}/invitations`;
   const [members, setMembers] = useState<Member[]>([]);
   const [invitations, setInvitations] = useState<WorkspaceInvitation[]>([]);
   const [email, setEmail] = useState("");
+  const [newEmail, setNewEmail] = useState("");
+  const [initialPassword, setInitialPassword] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -188,6 +233,22 @@ function WorkspaceMembers({ token }: { token: string }) {
     } finally { setBusy(false); }
   }
 
+  async function createCollaborator(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const member = await api<Member>(`${path}/create`, "POST", { email: newEmail, password: initialPassword }, token);
+      setMembers((items) => [...items, member].sort((a, b) => a.email.localeCompare(b.email)));
+      setNewEmail("");
+      setInitialPassword("");
+      setNotice(`${member.email} can now access this workspace. Share the initial password through a private channel.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not create collaborator");
+    } finally { setBusy(false); }
+  }
+
   async function cancelInvitation(invitation: WorkspaceInvitation) {
     if (!window.confirm(`Cancel the invitation for ${invitation.invitee_email}?`)) return;
     setBusy(true);
@@ -227,6 +288,19 @@ function WorkspaceMembers({ token }: { token: string }) {
         <input id="member-email" className="min-w-0 flex-1 rounded border p-2" type="email" placeholder="Collaborator email" required value={email} onChange={(event) => { setEmail(event.target.value); setShowSuggestions(true); }} />
         <button className="rounded bg-slate-900 px-4 py-2 text-white disabled:opacity-50" disabled={busy}>{busy ? "Working…" : "Send invitation"}</button>
       </form>
+      {canManage && <section className="mt-8" aria-labelledby="create-collaborator-heading">
+        <h2 id="create-collaborator-heading" className="text-lg font-semibold">Create collaborator</h2>
+        <p className="mt-2 text-sm text-slate-600">The new account joins this workspace immediately. Share the initial password through a private channel.</p>
+        <form className="mt-4 space-y-3" onSubmit={createCollaborator}>
+          <label className="block">New collaborator email
+            <input className="mt-1 w-full rounded border p-2" type="email" autoComplete="off" required value={newEmail} onChange={(event) => setNewEmail(event.target.value)} />
+          </label>
+          <label className="block">Initial password
+            <input className="mt-1 w-full rounded border p-2" type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={initialPassword} onChange={(event) => setInitialPassword(event.target.value)} />
+          </label>
+          <button className="rounded bg-slate-900 px-4 py-2 text-white disabled:opacity-50" disabled={busy}>{busy ? "Working…" : "Create collaborator"}</button>
+        </form>
+      </section>}
       {searching && <p role="status" className="mt-2 text-sm">Searching…</p>}
       {searchError && <p role="alert" className="mt-2 text-sm text-red-700">{searchError}</p>}
       {showSuggestions && suggestions.length > 0 && <ul className="mt-2 rounded border" aria-label="Registered collaborator suggestions">{suggestions.map((suggestion) => <li key={suggestion.id}>
@@ -400,7 +474,9 @@ function AuthenticatedLayout({ token, onLogout }: { token: string; onLogout: () 
   const activeDocument = workspaceId && documentId ? documentsByWorkspace[workspaceId]?.find((item) => item.id === documentId) : null;
   const workspacePath = `/app/workspaces/${workspaceId}/documents`;
   const isInbox = parts[1] === "inbox";
-  const crumbs: { label: string; to?: string }[] = isInbox
+  const crumbs: { label: string; to?: string }[] = parts[1] === "change-password"
+    ? [{ label: "Workspaces", to: "/app" }, { label: "Change password" }]
+    : isInbox
     ? [{ label: "Inbox" }]
     : [{ label: "Workspaces", to: workspaceId ? "/app" : undefined }];
   if (workspaceId) {
@@ -466,7 +542,7 @@ function AuthenticatedLayout({ token, onLogout }: { token: string; onLogout: () 
       <header className="app-header">
         <button ref={menuButtonRef} type="button" className="mobile-menu-button" aria-label="Open navigation" aria-controls="app-sidebar" aria-expanded={mobileOpen} onClick={() => setMobileOpen(true)}><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" /></svg></button>
         <nav className="breadcrumbs" aria-label="Breadcrumb"><ol>{crumbs.map((crumb, index) => <li key={`${index}-${crumb.label}`}>{index > 0 && <span className="breadcrumb-separator" aria-hidden="true">/</span>}{crumb.to ? <Link to={crumb.to}>{crumb.label}</Link> : <span aria-current="page">{crumb.label}</span>}</li>)}</ol></nav>
-        <div className="header-account">{user && <span className="account-email" title={user.email}>{user.email}</span>}<button type="button" onClick={onLogout}>Sign out</button></div>
+        <div className="header-account">{user && <span className="account-email" title={user.email}>{user.email}</span>}<Link to="/app/change-password">Change password</Link><button type="button" onClick={onLogout}>Sign out</button></div>
       </header>
       {error && <p role="alert" className="shell-error text-red-700">{error}</p>}
       {user ? <Outlet context={{ user, workspaces, workspacesLoading, workspacesError, addWorkspace: (workspace: Workspace) => setWorkspaces((current) => [...current, workspace]), refreshWorkspaces, refreshNotificationCount, refreshDocuments } satisfies ShellContext} /> : !error && <p className="shell-loading">Loading account…</p>}
@@ -498,6 +574,7 @@ export default function App() {
       <Route path="/app" element={token ? <AuthenticatedLayout token={token} onLogout={() => updateToken(null)} /> : <Navigate to="/login" replace />}>
         <Route index element={<WorkspacePage token={token ?? ""} />} />
         <Route path="inbox" element={<InboxPage token={token ?? ""} />} />
+        <Route path="change-password" element={<ChangePasswordPage token={token ?? ""} />} />
         <Route path="workspaces/:workspaceId/documents" element={<DocumentList token={token ?? ""} />} />
         <Route path="workspaces/:workspaceId/users" element={<WorkspaceMembers token={token ?? ""} />} />
         <Route path="workspaces/:workspaceId/documents/:documentId" element={<DocumentEditor token={token ?? ""} />} />
