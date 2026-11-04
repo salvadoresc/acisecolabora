@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useOutletContext, useParams } from "react-router-dom";
 import { api, ApiError, type Document, type Workspace } from "./api";
+import { incomingRevisionAction, submitDocumentSave } from "./documentSave";
 import type { ShellContext } from "./App";
 import { VersionHistory } from "./VersionHistory";
 import { DocumentSharing } from "./DocumentSharing";
@@ -89,7 +90,6 @@ export function DocumentEditor({ token }: { token: string }) {
   const socket = useRef<WebSocket | null>(null);
   const currentDocument = useRef<Document | null>(null);
   const draft = useRef({ title: "", content: "" });
-  const pending = useRef<{ requestId: string; title: string; content: string } | null>(null);
   const returnPath = workspaces.some((workspace) => String(workspace.id) === workspaceId)
     ? `/app/workspaces/${workspaceId}/documents`
     : workspaces[0] ? `/app/workspaces/${workspaces[0].id}/documents` : "/app";
@@ -129,10 +129,9 @@ export function DocumentEditor({ token }: { token: string }) {
     let attempts = 0;
     const receiveDocument = (incoming: Document, force = false) => {
       const previous = currentDocument.current;
-      if (previous && incoming.revision < previous.revision) return;
-      const hasDraft = previous && (draft.current.title !== previous.title || draft.current.content !== previous.content);
-      if (!force && hasDraft && incoming.revision === previous?.revision) return;
-      if (!force && hasDraft && previous && incoming.revision !== previous.revision) {
+      const action = incomingRevisionAction(previous, draft.current, incoming);
+      if (!force && action === "ignore") return;
+      if (!force && action === "conflict") {
         setServerConflict(incoming);
         return;
       }
@@ -163,25 +162,6 @@ export function DocumentEditor({ token }: { token: string }) {
           setPresence(Array.isArray(message.users) ? message.users as Array<{ id: number; email: string }> : []);
         } else if (message.type === "changed" && message.document) {
           receiveDocument(message.document as Document);
-        } else if (message.type === "ack" && message.document) {
-          const submitted = pending.current;
-          if (!submitted || submitted.requestId !== message.request_id) return;
-          pending.current = null;
-          setSaving(false);
-          const incoming = message.document as Document;
-          if (draft.current.title === submitted.title && draft.current.content === submitted.content) {
-            receiveDocument(incoming, true);
-          } else {
-            currentDocument.current = incoming;
-            setDocument(incoming);
-          }
-          setNotice("Document saved.");
-        } else if (message.type === "conflict" && message.document) {
-          if (pending.current?.requestId !== message.request_id) return;
-          pending.current = null;
-          setSaving(false);
-          setServerConflict(message.document as Document);
-          setError("The document changed while you were editing. Review both versions below.");
         } else if (message.type === "access_lost") {
           revoked = true;
           setUnavailable(true);
@@ -189,8 +169,6 @@ export function DocumentEditor({ token }: { token: string }) {
           setPresence([]);
           ws.close();
         } else if (message.type === "error") {
-          pending.current = null;
-          setSaving(false);
           setError(message.code === "forbidden"
             ? "Your edit access was removed. Your draft is preserved."
             : typeof message.detail === "string" ? message.detail : "Live update failed.");
@@ -206,11 +184,6 @@ export function DocumentEditor({ token }: { token: string }) {
         if (socket.current === ws) socket.current = null;
         setConnection("disconnected");
         setPresence([]);
-        if (pending.current) {
-          pending.current = null;
-          setSaving(false);
-          setError("Connection closed before the save was confirmed. Reconnect and review the document before saving again.");
-        }
         if (revoked || event.code === 1008 || event.code === 4401 || event.code === 4403 || event.code === 4404) {
           setUnavailable(true);
           setDocument(null);
@@ -223,18 +196,50 @@ export function DocumentEditor({ token }: { token: string }) {
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!document || serverConflict) return;
+    if (!document || serverConflict || saving) return;
+    if (title === document.title && content === document.content) {
+      setNotice("This revision already contains your text. Nothing new was saved.");
+      setError("");
+      return;
+    }
+    const submitted = { title, content, expected_revision: document.revision };
     setSaving(true);
     setError("");
     setNotice("");
-    if (socket.current?.readyState !== WebSocket.OPEN || connection !== "connected") {
+    try {
+      const result = await submitDocumentSave(path, token, submitted);
+      if (result.kind === "confirmed") {
+        const updated = result.document;
+        const latest = currentDocument.current;
+        if (latest && latest.revision > updated.revision) {
+          setServerConflict(latest);
+          setNotice("Your save was confirmed, but a newer revision is available. Review it before saving again.");
+        } else {
+          currentDocument.current = updated;
+          setDocument(updated);
+          if (draft.current.title === submitted.title && draft.current.content === submitted.content) {
+            draft.current = { title: updated.title, content: updated.content };
+            setTitle(updated.title);
+            setContent(updated.content);
+            setServerConflict(null);
+          }
+          setNotice("Document saved.");
+          if (workspaceId && updated.title !== document.title) void refreshDocuments(Number(workspaceId));
+        }
+      } else if (result.kind === "conflict") {
+        if (result.latest) setServerConflict(result.latest);
+        setError(result.latest
+          ? "The document changed while you were editing. Review both versions below."
+          : "The document changed, but the latest revision could not be loaded. Your draft is preserved; reload before retrying.");
+      } else if (result.kind === "uncertain") {
+        if (result.latest) setServerConflict(result.latest);
+        setError("Save confirmation was lost. Your draft is preserved. Review the latest revision before retrying.");
+      } else {
+        setError(`${result.error.message}. Your draft is preserved; you can retry.`);
+      }
+    } finally {
       setSaving(false);
-      setError("Live connection is unavailable. Your draft is preserved; reconnect before saving.");
-      return;
     }
-    const requestId = crypto.randomUUID();
-    pending.current = { requestId, title, content };
-    socket.current.send(JSON.stringify({ type: "save", expected_revision: document.revision, title, content, request_id: requestId }));
   }
 
   function resolveConflict(useDraft: boolean) {
@@ -305,7 +310,7 @@ export function DocumentEditor({ token }: { token: string }) {
           </label>
           <p className="text-sm text-slate-600">{document.role} access · revision {document.revision}</p>
           <div className="flex flex-wrap gap-4">
-            {canEdit && <button className="rounded bg-slate-900 px-4 py-2 text-white disabled:opacity-50" disabled={saving || !!serverConflict || connection !== "connected"}>{saving ? "Saving…" : "Save"}</button>}
+            {canEdit && <button className="rounded bg-slate-900 px-4 py-2 text-white disabled:opacity-50" disabled={saving || !!serverConflict}>{saving ? "Saving…" : "Save"}</button>}
             <button className="underline" type="button" onClick={() => { if ((title !== document.title || content !== document.content) && !window.confirm("Discard unsaved changes and reload?")) return; void loadDocument(); }}>Reload</button>
             {document.role === "admin" && <button className="text-red-700 underline disabled:opacity-50" type="button" disabled={deleting} onClick={() => void remove()}>{deleting ? "Deleting…" : "Delete"}</button>}
           </div>

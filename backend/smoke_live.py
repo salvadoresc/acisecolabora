@@ -68,17 +68,23 @@ async def main():
                 await first.send(json.dumps({"type": "save", "request_id": "smoke-stale", "expected_revision": 1, "content": "stale"}))
                 conflict = await event(first, "conflict")
                 assert conflict["document"]["content"] == "saved by editor"
+                response = client.patch(path, headers=owner_headers, json={"expected_revision": 2, "title": "Smoke document", "content": "saved over HTTP"})
+                response.raise_for_status()
+                assert response.json()["revision"] == 3
+                first_update = await event(first, "changed")
+                second_update = await event(second, "changed")
+                assert first_update["document"]["content"] == second_update["document"]["content"] == "saved over HTTP"
 
         current = client.get(path, headers=owner_headers)
         current.raise_for_status()
-        assert current.json()["content"] == "saved by editor"
+        assert current.json()["content"] == "saved over HTTP"
         versions = client.get(path + "/versions", headers=owner_headers)
         versions.raise_for_status()
-        assert len(versions.json()) == 2
+        assert len(versions.json()) == 3
         audit = client.get(f"/workspaces/{workspace_id}/audit", headers=owner_headers)
         audit.raise_for_status()
         assert any(row["action"] == "document.edit" for row in audit.json())
-        print(f"PASS proxy auth, two-user presence, WebSocket save/conflict, persistence, versions, audit; propagation {latency:.3f}s")
+        print(f"PASS proxy auth, two-user presence, WebSocket conflict, HTTP save and broadcast, persistence, versions, audit; WS propagation {latency:.3f}s")
 
 
 if __name__ == "__main__":

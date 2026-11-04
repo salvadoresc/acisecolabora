@@ -1,6 +1,6 @@
 # AciseColabora
 
-AciseColabora provides accounts, workspaces, plain-text documents, individual grants, immutable content versions, comparison, restoration and audit logs. Phase 2 adds live document presence and revision-based WebSocket saves.
+AciseColabora provides accounts, workspaces, plain-text documents, individual grants, immutable content versions, comparison, restoration and audit logs. Phase 2 adds live document presence and revision-based saves with WebSocket notifications.
 
 ## Requirements and architecture
 
@@ -72,11 +72,12 @@ Version history stores content, not historical titles. A title-only save still a
 
 Opening a document connects to `GET /workspaces/{workspace_id}/documents/{document_id}/live` as a WebSocket. The first message is `{ "type": "auth", "token": "..." }`; the token is sent in the WebSocket payload and never in a URL. The server validates the user and document grant before sending a `snapshot`. A `presence` event lists the connected users. The editor shows its connection state and connected users.
 
-Edits remain explicit: **Save** sends `title`, `content`, `expected_revision`, and `request_id`. The server applies the same compare-and-swap revision check as REST edits, commits a document version and audit row, acknowledges the writer, and sends `changed` to other sessions. REST saves and restores also propagate. A stale save receives `conflict` with the current document. The editor preserves the draft and lets the user load the server version or keep and review the draft before saving it as a new revision. This is whole-document conflict handling, not automatic merging or character-by-character coediting. A later save of the draft may intentionally replace the latest document after the user reviews it.
+Edits remain explicit: **Save** sends an HTTP `PATCH` with `title`, `content`, and `expected_revision`. The server applies a compare-and-swap revision check, commits a document version and audit row, returns the committed document, and sends `changed` to connected sessions. A stale save receives HTTP 409; the editor loads the latest revision and presents a conflict while preserving the local draft. A save request times out after 12 seconds. Since a timed-out write might have committed, the editor treats its result as uncertain, checks the latest revision, and never reports success without a confirmed response. Retrying the old revision cannot create a duplicate version; after reviewing a matching latest revision, Save is a no-op. This is whole-document conflict handling, not automatic merging or character-by-character coediting.
 
-The backend checks document and workspace access on every incoming save, before outgoing events, and periodically while idle. Revocation closes a live connection. Reconnection receives a fresh snapshot and retains an unsaved draft for conflict review. WebSocket frames are limited to roughly 1.1 MB and content to one million characters. Live presence and immediate broadcasts use in-process memory: deploy **one backend worker**. The one-second access poll also detects REST updates and restores; the latency target should be measured on the deployed VM, not assumed from this design.
+The backend checks document and workspace access on every HTTP save, before outgoing events, and periodically on idle WebSocket connections. Revocation closes a live connection. Reconnection receives a fresh snapshot and retains an unsaved draft for conflict review. WebSocket frames are limited to roughly 1.1 MB and content to one million characters. Live presence and immediate broadcasts use in-process memory: deploy **one backend worker**. The one-second access poll also detects REST updates and restores; the latency target should be measured on the deployed VM, not assumed from this design.
 
 For local verification, run `python -m pytest -q` in `backend`, `npm run build` in `frontend`, and the browser multiuser scenario described in `PROCESO-AGENTES.md`.
+With Node 24, run `node --test tests/*.test.mjs` in `frontend` for the API and save-flow regression tests.
 
 ## Isolated Phase 2 deployment
 

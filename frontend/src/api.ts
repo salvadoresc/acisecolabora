@@ -60,29 +60,45 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(path: string, method = "GET", body?: object, token?: string): Promise<T> {
-  const response = await fetch(`/api${path}`, {
-    method,
-    headers: {
-      ...(body ? { "Content-Type": "application/json" } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  if (!response.ok) {
-    const data = await response.json().catch(() => ({}));
-    const detail = typeof data.detail === "string" ? data.detail : "Request failed";
-    const messages: Record<number, string> = {
-      401: "Your session is missing or expired. Sign in again.",
-      403: "You do not have permission for this action.",
-      404: "This item was not found or you no longer have access.",
-      409: detail,
-    };
-    if (token && response.status === 401 && (detail === "Invalid token" || detail === "Authentication required")) {
-      window.dispatchEvent(new CustomEvent(SESSION_INVALID_EVENT, { detail: token }));
-    }
-    throw new ApiError(response.status, messages[response.status] ?? detail);
+export class ApiTimeoutError extends Error {
+  constructor() {
+    super("Request timed out. Its result is unknown; check the latest revision before retrying.");
   }
-  if (response.status === 204) return undefined as T;
-  return response.json() as Promise<T>;
+}
+
+export async function api<T>(path: string, method = "GET", body?: object, token?: string, timeoutMs = 12000): Promise<T> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(`/api${path}`, {
+      method,
+      headers: {
+        ...(body ? { "Content-Type": "application/json" } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      const detail = typeof data.detail === "string" ? data.detail : "Request failed";
+      const messages: Record<number, string> = {
+        401: "Your session is missing or expired. Sign in again.",
+        403: "You do not have permission for this action.",
+        404: "This item was not found or you no longer have access.",
+        409: detail,
+      };
+      if (token && response.status === 401 && (detail === "Invalid token" || detail === "Authentication required")) {
+        window.dispatchEvent(new CustomEvent(SESSION_INVALID_EVENT, { detail: token }));
+      }
+      throw new ApiError(response.status, messages[response.status] ?? detail);
+    }
+    if (response.status === 204) return undefined as T;
+    return await response.json() as T;
+  } catch (cause) {
+    if (controller.signal.aborted) throw new ApiTimeoutError();
+    throw cause;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
