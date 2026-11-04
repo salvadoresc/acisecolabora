@@ -292,13 +292,13 @@ export function DocumentEditor({ token }: { token: string }) {
           <span className="ml-3">{presence.length} connected</span>
           {presence.length > 0 && <span className="ml-2">({presence.map((user) => user.email).join(", ")})</span>}
         </div>
-        {serverConflict && <section className="mt-4 rounded border border-amber-500 bg-amber-50 p-4" aria-label="Editing conflict">
-          <h2 className="font-semibold">Another revision is available</h2>
-          <p className="mt-2 text-sm">Your draft is preserved. Server revision {serverConflict.revision}:</p>
-          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap p-2 text-sm">{serverConflict.title}{"\n\n"}{serverConflict.content}</pre>
-          <div className="mt-3 flex flex-wrap gap-3">
-            <button type="button" className="underline" onClick={() => resolveConflict(false)}>Load server version</button>
-            <button type="button" className="underline" onClick={() => resolveConflict(true)}>Keep my draft and review</button>
+        {serverConflict && <section className="conflict-notice mt-4" aria-label="Editing conflict">
+          <h2 className="conflict-notice__title">Another revision is available</h2>
+          <p className="conflict-notice__description">Your draft is preserved. Server revision {serverConflict.revision}:</p>
+          <pre className="conflict-notice__preview">{serverConflict.title}{"\n\n"}{serverConflict.content}</pre>
+          <div className="conflict-notice__actions">
+            <button type="button" className="conflict-notice__button" onClick={() => resolveConflict(false)}>Load server version</button>
+            <button type="button" className="conflict-notice__button conflict-notice__button--primary" onClick={() => resolveConflict(true)}>Keep my draft and review</button>
           </div>
         </section>}
         <form className="mt-6 space-y-4" onSubmit={save}>

@@ -89,6 +89,16 @@ button.bg-slate-900:hover:not(:disabled) { background: var(--secondary); }
 .page-content li.rounded.border { border-radius: 10px; background: var(--surface); }
 .page-content pre { border: 1px solid var(--border); border-radius: 8px; }
 .page-content textarea { line-height: 1.6; }
+.conflict-notice { max-width: 900px; min-width: 0; padding: 18px; border: 1px solid #a77920; border-radius: 12px; background: #2a2114; color: #f5f7fb; }
+.conflict-notice__title { margin: 0; color: #fff3d9; font-size: 18px; font-weight: 700; line-height: 1.35; }
+.conflict-notice__description { margin-top: 8px; color: #f6d49b; }
+.page-content .conflict-notice__preview { max-height: 192px; min-width: 0; margin-top: 14px; padding: 12px; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; border: 1px solid #735b31; border-radius: 8px; background: #151923; color: #f5f7fb; font-size: 13px; line-height: 1.55; }
+.conflict-notice__actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+.conflict-notice__button { min-height: 44px; max-width: 100%; padding: 9px 14px; border: 1px solid #e8b953; border-radius: 8px; background: transparent; color: #ffcf70; font-weight: 600; text-align: left; }
+.conflict-notice__button:hover { background: #493819; color: #fff3d9; }
+.conflict-notice__button--primary { border-color: #ffb000; background: #ffb000; color: #0b0d12; }
+.conflict-notice__button--primary:hover { border-color: #ffd275; background: #ffd275; color: #0b0d12; }
+.conflict-notice__button:focus-visible { outline: 3px solid #ffcf70; outline-offset: 3px; }
 .empty-state { max-width: 600px; border: 1px dashed var(--border); border-radius: 12px; padding: 48px 24px; text-align: center; }
 .empty-state svg { width: 28px; height: 28px; margin: auto; color: var(--accent); }
 .shell-error, .shell-loading { padding: 20px 42px; }
@@ -113,6 +123,9 @@ button.bg-slate-900:hover:not(:disabled) { background: var(--secondary); }
   .account-email { max-width: 118px; }
   .page-content { padding: 25px 18px 60px; }
   .page-content h1 { font-size: 26px; }
+  .conflict-notice { padding: 16px; }
+  .conflict-notice__actions { flex-direction: column; }
+  .conflict-notice__button { width: 100%; }
   .auth-page { margin: 7vh 16px; }
   .site-footer { align-items: flex-start; flex-direction: column; padding: 18px; }
 }
