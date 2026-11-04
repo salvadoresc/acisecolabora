@@ -70,13 +70,13 @@ Every document save creates a new version in the same transaction as updating cu
 - Hide/disable unavailable actions based on API-reported effective permissions, but treat backend as source of truth.
 - Responsive layout: sidebar collapses on mobile; editor remains usable on narrow screens.
 
-## Phase 2 design (not part of Phase 1)
-- Add authenticated WebSocket document rooms with read-only subscribers and edit/admin publishers.
-- Presence list per document; clean up disconnected clients.
-- To avoid silent data loss, use an explicit concurrency strategy: revision-based optimistic concurrency with conflict notification and user resolution, or a tested CRDT integration. A simple broadcast of full document content without conflict handling is insufficient.
-- Persist collaborative checkpoints as new immutable versions and audit actions; document the save cadence and attribution.
-- Verify unauthorized WebSocket connections and read-only mutation attempts are rejected.
-- Record agent usage in `PROCESO-AGENTES.md` with prompts, accepted/modified/rejected output, mistakes and regression checks.
+## Phase 2 implementation
+
+The editor remains a plain-text textarea with explicit Save. A WebSocket room carries authenticated snapshots, presence, acknowledgements, committed changes and conflicts. Browser clients authenticate in the first bounded WebSocket message because the browser API cannot set an Authorization header. The token is kept out of the URL. The server derives user identity and role from the JWT and database; it ignores client claims about identity. It checks access on each save, before outgoing events and once per second on idle connections.
+
+Each save supplies `expected_revision`. The existing SQL compare-and-swap rejects stale writes. `save_revision` commits content, an immutable version and audit row together. The sender receives `ack`; peers receive the committed `changed` snapshot. A stale sender receives `conflict` with the current state and must explicitly choose how to continue. This is safe against silent concurrent overwrites, but it does not merge independent character edits. The draft can be reapplied after review, so the user must consider whether the newer server content should be incorporated.
+
+REST edits and restores notify the room, and a periodic revision check recovers changes missed during a disconnect or broadcast. A reconnection receives a fresh snapshot. Presence and immediate broadcasts are process-local, so the deployment supports one Uvicorn worker only. PostgreSQL remains the source of truth. Horizontal scaling would require a shared event bus and distributed presence. A one-second polling interval makes subsecond delivery for REST changes unproven; WebSocket saves broadcast immediately after commit. See `PROCESO-AGENTES.md` for measured results and limitations.
 
 ## Verification and delivery
 - pytest cases for workspace isolation, all permission levels, saving versions, restoring append-only history and audit logging.

@@ -7,6 +7,7 @@ from sqlalchemy import and_, func, select, update
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user
+from app.collaboration import notify_document_changed
 from app.authorization import require_document_access, require_workspace_access
 from app.database import get_db
 from app.models import AuditLog, Document, DocumentPermission, DocumentVersion, User, WorkspaceMember
@@ -189,6 +190,7 @@ def update_document(
     if request.content is not None:
         changes["current_content"] = request.content
     save_revision(db, document, user, request.expected_revision, changes, "document.edit")
+    notify_document_changed(workspace_id, document_id, user.id)
     return document_response(document, role)
 
 
@@ -273,6 +275,7 @@ def restore_version(
         db, document, user, request.expected_revision,
         {"current_content": version.content}, "document.restore", source_version_id=version.id,
     )
+    notify_document_changed(workspace_id, document_id, user.id)
     return document_response(document, role)
 
 

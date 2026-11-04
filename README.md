@@ -1,6 +1,6 @@
 # AciseColabora
 
-Phase 1 of the AciseColabora project. AciseColabora provides accounts, workspaces, plain-text documents, individual grants, immutable content versions, comparison, restoration and audit logs. Real-time editing is reserved for Phase 2.
+AciseColabora provides accounts, workspaces, plain-text documents, individual grants, immutable content versions, comparison, restoration and audit logs. Phase 2 adds live document presence and revision-based WebSocket saves.
 
 ## Requirements and architecture
 
@@ -66,7 +66,32 @@ The tests use isolated SQLite databases, including an upgrade with pre-existing 
 
 Register a manager and a collaborator. The manager creates a workspace and invites the collaborator by email. The collaborator accepts in Inbox; only then does the workspace appear. The manager creates a document and grants read, edit or admin in **Share document**. The collaborator can then see the document. Save two revisions, compare them in **Version history**, and restore an earlier one; the restore creates a new version. The owner can inspect the audit API at `GET /workspaces/{id}/audit`.
 
-Version history stores content, not historical titles. A title-only save still appends a content snapshot. Existing documents migrated from Block 2 receive only a snapshot of their current content. Invitations and notifications are in-app only; there is no email, WebSocket delivery, password reset, token refresh, per-user audit UI, rich text or public HTTPS deployment. The LAN address is private. Keyboard and small-screen visual checks should be performed in a real browser before an external demo.
+Version history stores content, not historical titles. A title-only save still appends a content snapshot. Existing documents migrated from Block 2 receive only a snapshot of their current content. Invitations and notifications are in-app only; there is no email, password reset, token refresh, per-user audit UI, rich text or public HTTPS deployment. The LAN address is private. Keyboard and small-screen visual checks should be performed in a real browser before an external demo.
+
+## Phase 2 live editing
+
+Opening a document connects to `GET /workspaces/{workspace_id}/documents/{document_id}/live` as a WebSocket. The first message is `{ "type": "auth", "token": "..." }`; the token is sent in the WebSocket payload and never in a URL. The server validates the user and document grant before sending a `snapshot`. A `presence` event lists the connected users. The editor shows its connection state and connected users.
+
+Edits remain explicit: **Save** sends `title`, `content`, `expected_revision`, and `request_id`. The server applies the same compare-and-swap revision check as REST edits, commits a document version and audit row, acknowledges the writer, and sends `changed` to other sessions. REST saves and restores also propagate. A stale save receives `conflict` with the current document. The editor preserves the draft and lets the user load the server version or keep and review the draft before saving it as a new revision. This is whole-document conflict handling, not automatic merging or character-by-character coediting. A later save of the draft may intentionally replace the latest document after the user reviews it.
+
+The backend checks document and workspace access on every incoming save, before outgoing events, and periodically while idle. Revocation closes a live connection. Reconnection receives a fresh snapshot and retains an unsaved draft for conflict review. WebSocket frames are limited to roughly 1.1 MB and content to one million characters. Live presence and immediate broadcasts use in-process memory: deploy **one backend worker**. The one-second access poll also detects REST updates and restores; the latency target should be measured on the deployed VM, not assumed from this design.
+
+For local verification, run `python -m pytest -q` in `backend`, `npm run build` in `frontend`, and the browser multiuser scenario described in `PROCESO-AGENTES.md`.
+
+## Isolated Phase 2 deployment
+
+`compose.phase2.yml` names its Compose project `acisecolabora-fase2` and defaults to port `8082`, producing a separate `acisecolabora-fase2_postgres_data` volume. Deploy it from a **separate directory** with its own untracked `.env` containing new `POSTGRES_PASSWORD` and `JWT_SECRET`. Inspect ports and Docker resources first. Never run Phase 2 commands from the Fase 1 deployment directory with its Compose file.
+
+```sh
+docker compose -f compose.phase2.yml up --wait -d db
+docker compose -f compose.phase2.yml build backend frontend
+docker compose -f compose.phase2.yml run --rm --no-deps backend alembic upgrade head
+docker compose -f compose.phase2.yml up -d
+docker compose -f compose.phase2.yml ps
+curl -f http://localhost:8082/api/health
+```
+
+The WebSocket proxy uses `/api/workspaces/.../live`; only the frontend HTTP port is exposed. Preserve the named volume on restarts. If upgrading an existing Phase 2 database, verify its identity and back it up before migration.
 
 ## Optional Ubuntu LAN deployment
 

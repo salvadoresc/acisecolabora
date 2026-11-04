@@ -9,6 +9,7 @@ export default defineConfig({
     proxy: {
       "/api": {
         target: "http://backend:8000",
+        ws: true,
         rewrite: (path) => path.replace(/^\/api/, ""),
       },
     },

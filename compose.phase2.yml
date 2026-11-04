@@ -1,0 +1,38 @@
+name: acisecolabora-fase2
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-acisecolabora}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the Phase 2 server-side .env}
+      POSTGRES_DB: ${POSTGRES_DB:-acisecolabora}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-acisecolabora}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the Phase 2 server-side .env}@db:5432/${POSTGRES_DB:-acisecolabora}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the Phase 2 server-side .env}
+      API_ROOT_PATH: /api
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.deploy
+    ports:
+      - "${HTTP_PORT:-8082}:80"
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:
