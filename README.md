@@ -93,6 +93,8 @@ curl -f http://localhost:8082/api/health
 
 The WebSocket proxy uses `/api/workspaces/.../live`; only the frontend HTTP port is exposed. Preserve the named volume on restarts. If upgrading an existing Phase 2 database, verify its identity and back it up before migration.
 
+On the development VM used for this delivery, Phase 2 is available at <http://your-host:8082/> and Fase 1 remains on port `8080`. The live smoke script can be run through the Compose network with `docker compose -f compose.phase2.yml run --rm --no-deps -v "$PWD/backend/smoke_live.py:/app/smoke_live.py:ro" backend python /app/smoke_live.py`. It creates fresh test accounts and a document in the Phase 2 database on every run.
+
 ## Optional Ubuntu LAN deployment
 
 `compose.deploy.yml` serves the built frontend and proxies `/api` to FastAPI through one HTTP port. It requires an untracked, server-side `.env` containing `POSTGRES_PASSWORD` and `JWT_SECRET`; `HTTP_PORT` defaults to `8080`. Verify that the port and project name are free before starting. From the deployment directory, apply migrations as a controlled step, then start the stack:

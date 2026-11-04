@@ -305,7 +305,7 @@ export function DocumentEditor({ token }: { token: string }) {
           </label>
           <p className="text-sm text-slate-600">{document.role} access · revision {document.revision}</p>
           <div className="flex flex-wrap gap-4">
-            {canEdit && <button className="rounded bg-slate-900 px-4 py-2 text-white disabled={saving || !!serverConflict || connection !== "connected"}>{saving ? "Saving…" : "Save"}</button>}
+            {canEdit && <button className="rounded bg-slate-900 px-4 py-2 text-white disabled:opacity-50" disabled={saving || !!serverConflict || connection !== "connected"}>{saving ? "Saving…" : "Save"}</button>}
             <button className="underline" type="button" onClick={() => { if ((title !== document.title || content !== document.content) && !window.confirm("Discard unsaved changes and reload?")) return; void loadDocument(); }}>Reload</button>
             {document.role === "admin" && <button className="text-red-700 underline disabled:opacity-50" type="button" disabled={deleting} onClick={() => void remove()}>{deleting ? "Deleting…" : "Delete"}</button>}
           </div>
