@@ -46,6 +46,7 @@ async def main():
         editor_id = client.get("/auth/me", headers=editor_headers).json()["id"]
         grant = client.put(f"/workspaces/{workspace_id}/documents/{document_id}/permissions/{editor_id}", headers=owner_headers, json={"role": "edit"})
         grant.raise_for_status()
+        print(f"Browser fixture: {owner_email} / {editor_email}, password phase2-smoke-password, workspace {workspace_id}, document {document_id}")
 
         path = f"/workspaces/{workspace_id}/documents/{document_id}"
         async with websockets.connect(WS_BASE + path + "/live") as first:
@@ -58,6 +59,16 @@ async def main():
                 joined = await event(first, "presence")
                 while len(joined["users"]) < 2:
                     joined = await event(first, "presence")
+                draft_started = time.monotonic()
+                await second.send(json.dumps({"type": "draft", "base_revision": 1, "sequence": 1, "title": "Smoke document", "content": "live before Save"}))
+                live_draft = await event(first, "draft")
+                draft_latency = time.monotonic() - draft_started
+                assert live_draft["content"] == "live before Save"
+                assert live_draft["actor_id"] == editor_id and live_draft["base_revision"] == 1
+                assert draft_latency < 1.0, f"Live draft propagation took {draft_latency:.3f}s"
+                assert client.get(path, headers=owner_headers).json()["content"] != "live before Save"
+                assert len(client.get(path + "/versions", headers=owner_headers).json()) == 1
+                assert not any(row["action"] == "document.edit" for row in client.get(f"/workspaces/{workspace_id}/audit", headers=owner_headers).json())
                 started = time.monotonic()
                 await second.send(json.dumps({"type": "save", "request_id": "smoke-1", "expected_revision": 1, "title": "Smoke document", "content": "saved by editor"}))
                 ack = await event(second, "ack")
@@ -84,7 +95,7 @@ async def main():
         audit = client.get(f"/workspaces/{workspace_id}/audit", headers=owner_headers)
         audit.raise_for_status()
         assert any(row["action"] == "document.edit" for row in audit.json())
-        print(f"PASS proxy auth, two-user presence, WebSocket conflict, HTTP save and broadcast, persistence, versions, audit; WS propagation {latency:.3f}s")
+        print(f"PASS live draft without Save, proxy auth, two-user presence, WebSocket conflict, HTTP save and broadcast, persistence, versions, audit; draft propagation {draft_latency:.3f}s, saved propagation {latency:.3f}s")
 
 
 if __name__ == "__main__":

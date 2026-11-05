@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import secrets
 from dataclasses import dataclass
 from typing import Literal
 
@@ -33,6 +34,20 @@ class SaveMessage(BaseModel):
     content: str | None = Field(default=None, max_length=1_000_000)
 
 
+class DraftMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["draft"]
+    base_revision: int = Field(ge=1)
+    sequence: int = Field(ge=0, le=2_147_483_647)
+    title: str = Field(min_length=1, max_length=120)
+    content: str = Field(max_length=1_000_000)
+
+
+class DraftClearMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["draft_clear"]
+
+
 @dataclass(eq=False)
 class Peer:
     socket: WebSocket
@@ -43,6 +58,9 @@ class Peer:
     token: str
     last_revision: int
     engine: Engine
+    session_id: str
+    draft: dict | None = None
+    last_draft_sequence: int = -1
 
 
 class Hub:
@@ -56,6 +74,7 @@ class Hub:
         await self.presence(peer.workspace_id, peer.document_id)
 
     async def leave(self, peer: Peer) -> None:
+        await self.clear_draft(peer)
         key = (peer.workspace_id, peer.document_id)
         room = self.rooms.get(key)
         if room is not None:
@@ -83,7 +102,7 @@ class Hub:
             return False
 
     @staticmethod
-    def allowed(peer: Peer) -> bool:
+    def allowed(peer: Peer, min_role: Literal["read", "edit"] = "read") -> bool:
         try:
             if decode_access_token(peer.token) != peer.user_id:
                 return False
@@ -91,7 +110,7 @@ class Hub:
                 user = db.get(User, peer.user_id)
                 if user is None:
                     return False
-                require_document_access(db, user, peer.workspace_id, peer.document_id, "read")
+                require_document_access(db, user, peer.workspace_id, peer.document_id, min_role)
             return True
         except (HTTPException, jwt.InvalidTokenError, ValueError, KeyError, TypeError):
             return False
@@ -108,11 +127,37 @@ class Hub:
         for peer in active:
             await self.send(peer, {"type": "presence", "users": users})
 
+    async def publish_draft(self, origin: Peer, draft: DraftMessage) -> None:
+        payload = {
+            "type": "draft", "document_id": origin.document_id,
+            "actor_id": origin.user_id, "author_email": origin.email,
+            "session_id": origin.session_id, "base_revision": draft.base_revision,
+            "sequence": draft.sequence, "title": draft.title, "content": draft.content,
+        }
+        origin.draft = payload
+        origin.last_draft_sequence = draft.sequence
+        for peer in list(self.rooms.get((origin.workspace_id, origin.document_id), set())):
+            if peer is not origin:
+                await self.send(peer, payload)
+
+    async def clear_draft(self, origin: Peer) -> None:
+        if origin.draft is None:
+            return
+        origin.draft = None
+        payload = {
+            "type": "draft_clear", "document_id": origin.document_id,
+            "actor_id": origin.user_id, "session_id": origin.session_id,
+        }
+        for peer in list(self.rooms.get((origin.workspace_id, origin.document_id), set())):
+            if peer is not origin:
+                await self.send(peer, payload)
+
     async def changed(self, workspace_id: int, document_id: int, actor_id: int, origin: Peer | None = None) -> None:
         from app.documents import document_response
 
         for peer in list(self.rooms.get((workspace_id, document_id), set())):
             if peer is origin:
+                await self.clear_draft(peer)
                 continue
             with Session(peer.engine) as db:
                 user = db.get(User, peer.user_id)
@@ -124,6 +169,8 @@ class Hub:
                     await self.send(peer, {"type": "access_lost"})
                     continue
                 payload = document_response(document, role).model_dump(mode="json")
+            if peer.draft is not None and peer.draft["base_revision"] != payload["revision"]:
+                await self.clear_draft(peer)
             if await self.send(peer, {"type": "changed", "document": payload, "actor_id": actor_id}):
                 peer.last_revision = payload["revision"]
 
@@ -167,8 +214,14 @@ async def document_live(socket: WebSocket, workspace_id: int, document_id: int, 
             document, role = require_document_access(db, user, workspace_id, document_id, "read")
             snapshot = document_response(document, role).model_dump(mode="json")
             email = user.email
-        peer = Peer(socket, workspace_id, document_id, user_id, email, token, snapshot["revision"], session_engine)
+        peer = Peer(socket, workspace_id, document_id, user_id, email, token, snapshot["revision"], session_engine,
+                    secrets.token_urlsafe(12))
         if not await hub.send(peer, {"type": "snapshot", "document": snapshot,
+                                     "session_id": peer.session_id,
+                                     "drafts": [p.draft for p in hub.rooms.get((workspace_id, document_id), set())
+                                                if p.draft is not None
+                                                and p.draft["base_revision"] == snapshot["revision"]
+                                                and hub.allowed(p, "edit")],
                                      "presence": list({p.user_id: {"id": p.user_id, "email": p.email}
                                                        for p in hub.rooms.get((workspace_id, document_id), set())
                                                        if hub.allowed(p)}.values())}):
@@ -193,12 +246,66 @@ async def document_live(socket: WebSocket, workspace_id: int, document_id: int, 
                     except HTTPException:
                         await hub.send(peer, {"type": "access_lost"})
                         break
+                    if peer.draft is not None and (role == "read" or peer.draft["base_revision"] != document.revision):
+                        await hub.clear_draft(peer)
                     if document.revision != peer.last_revision:
                         payload = document_response(document, role).model_dump(mode="json")
                         author = db.scalar(select(DocumentVersion.author_id).where(
                             DocumentVersion.document_id == document_id).order_by(DocumentVersion.version_number.desc()).limit(1))
                         if await hub.send(peer, {"type": "changed", "document": payload, "actor_id": author}):
                             peer.last_revision = document.revision
+                continue
+            if message.get("type") == "draft":
+                try:
+                    draft = DraftMessage.model_validate(message)
+                except ValidationError:
+                    await hub.send(peer, {"type": "error", "code": "invalid_message"})
+                    continue
+                with Session(session_engine) as db:
+                    user = db.get(User, user_id)
+                    if user is None:
+                        break
+                    try:
+                        document, role = require_document_access(db, user, workspace_id, document_id, "edit")
+                    except HTTPException as exc:
+                        if exc.status_code == 403:
+                            await hub.clear_draft(peer)
+                            await hub.send(peer, {"type": "error", "code": "forbidden", "sequence": draft.sequence})
+                            continue
+                        await hub.send(peer, {"type": "access_lost"})
+                        break
+                    if draft.base_revision != document.revision:
+                        await hub.clear_draft(peer)
+                        await hub.send(peer, {"type": "error", "code": "stale_revision", "sequence": draft.sequence,
+                                              "document": document_response(document, role).model_dump(mode="json")})
+                        continue
+                if draft.sequence <= peer.last_draft_sequence:
+                    await hub.send(peer, {"type": "error", "code": "stale_sequence", "sequence": draft.sequence})
+                    continue
+                if not await hub.send(peer, {"type": "draft_ack", "sequence": draft.sequence}):
+                    break
+                await hub.publish_draft(peer, draft)
+                continue
+            if message.get("type") == "draft_clear":
+                try:
+                    DraftClearMessage.model_validate(message)
+                except ValidationError:
+                    await hub.send(peer, {"type": "error", "code": "invalid_message"})
+                    continue
+                with Session(session_engine) as db:
+                    user = db.get(User, user_id)
+                    if user is None:
+                        break
+                    try:
+                        require_document_access(db, user, workspace_id, document_id, "edit")
+                    except HTTPException as exc:
+                        await hub.clear_draft(peer)
+                        if exc.status_code == 403:
+                            await hub.send(peer, {"type": "error", "code": "forbidden"})
+                            continue
+                        await hub.send(peer, {"type": "access_lost"})
+                        break
+                await hub.clear_draft(peer)
                 continue
             try:
                 save = SaveMessage.model_validate(message)

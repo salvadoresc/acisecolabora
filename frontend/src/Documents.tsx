@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useOutletContext, useParams } from "react-router-dom";
 import { api, ApiError, type Document, type Workspace } from "./api";
 import { incomingRevisionAction, submitDocumentSave } from "./documentSave";
+import { classifyRemoteDraft, compareDraftLines, upsertRemoteDraft, type RemoteDraft } from "./liveDraft";
 import type { ShellContext } from "./App";
 import { VersionHistory } from "./VersionHistory";
 import { DocumentSharing } from "./DocumentSharing";
@@ -87,16 +88,53 @@ export function DocumentEditor({ token }: { token: string }) {
   const [connection, setConnection] = useState<"connecting" | "connected" | "disconnected">("connecting");
   const [presence, setPresence] = useState<Array<{ id: number; email: string }>>([]);
   const [serverConflict, setServerConflict] = useState<Document | null>(null);
+  const [remoteDrafts, setRemoteDrafts] = useState<RemoteDraft[]>([]);
+  const [liveDraftNotice, setLiveDraftNotice] = useState("");
   const socket = useRef<WebSocket | null>(null);
   const currentDocument = useRef<Document | null>(null);
   const draft = useRef({ title: "", content: "" });
+  const ownSession = useRef<string | null>(null);
+  const draftSequence = useRef(0);
+  const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const returnPath = workspaces.some((workspace) => String(workspace.id) === workspaceId)
     ? `/app/workspaces/${workspaceId}/documents`
     : workspaces[0] ? `/app/workspaces/${workspaces[0].id}/documents` : "/app";
 
+  function publishDraft() {
+    const ws = socket.current;
+    const base = currentDocument.current;
+    if (!base || !ownSession.current || ws?.readyState !== WebSocket.OPEN || base.role === "read") return;
+    if (draft.current.title === base.title && draft.current.content === base.content) {
+      ws.send(JSON.stringify({ type: "draft_clear" }));
+      setLiveDraftNotice("");
+      return;
+    }
+    if (!draft.current.title.trim()) return;
+    const payload = JSON.stringify({
+      type: "draft", base_revision: base.revision, sequence: ++draftSequence.current,
+      title: draft.current.title, content: draft.current.content,
+    });
+    if (new TextEncoder().encode(payload).length > 1_100_000) {
+      setLiveDraftNotice("This draft is too large for live preview. You can still save it normally.");
+      return;
+    }
+    setLiveDraftNotice("");
+    ws.send(payload);
+  }
+
+  function queueDraft() {
+    if (draftTimer.current) clearTimeout(draftTimer.current);
+    draftTimer.current = setTimeout(() => {
+      draftTimer.current = null;
+      publishDraft();
+    }, 200);
+  }
+
   async function loadDocument(isCurrent: () => boolean = () => true) {
     setError("");
     setNotice("");
+    setRemoteDrafts([]);
+    setLiveDraftNotice("");
     setDocument(null);
     setUnavailable(false);
     try {
@@ -156,19 +194,38 @@ export function DocumentEditor({ token }: { token: string }) {
         if (message.type === "snapshot" && message.document) {
           attempts = 0;
           setConnection("connected");
-          receiveDocument(message.document as Document);
+          ownSession.current = typeof message.session_id === "string" ? message.session_id : null;
+          draftSequence.current = 0;
+          const snapshot = message.document as Document;
+          receiveDocument(snapshot);
+          setRemoteDrafts(Array.isArray(message.drafts)
+            ? (message.drafts as RemoteDraft[]).filter((item) => item.session_id !== ownSession.current && item.document_id === Number(documentId))
+            : []);
           setPresence(Array.isArray(message.presence) ? message.presence as Array<{ id: number; email: string }> : []);
+          if (currentDocument.current?.revision === snapshot.revision &&
+              (draft.current.title !== snapshot.title || draft.current.content !== snapshot.content)) queueDraft();
         } else if (message.type === "presence") {
           setPresence(Array.isArray(message.users) ? message.users as Array<{ id: number; email: string }> : []);
         } else if (message.type === "changed" && message.document) {
           receiveDocument(message.document as Document);
+          setRemoteDrafts((items) => items.filter((item) => item.base_revision === (message.document as Document).revision));
+        } else if (message.type === "draft" && message.session_id !== ownSession.current && message.document_id === Number(documentId)) {
+          setRemoteDrafts((items) => upsertRemoteDraft(items, message as RemoteDraft));
+        } else if (message.type === "draft_clear" && typeof message.session_id === "string") {
+          setRemoteDrafts((items) => items.filter((item) => item.session_id !== message.session_id));
         } else if (message.type === "access_lost") {
           revoked = true;
           setUnavailable(true);
           setDocument(null);
           setPresence([]);
+          setRemoteDrafts([]);
           ws.close();
         } else if (message.type === "error") {
+          if (message.code === "stale_revision" && message.document) {
+            receiveDocument(message.document as Document);
+            setError("The saved revision changed while you were typing. Review the revision conflict before saving.");
+            return;
+          }
           setError(message.code === "forbidden"
             ? "Your edit access was removed. Your draft is preserved."
             : typeof message.detail === "string" ? message.detail : "Live update failed.");
@@ -182,8 +239,10 @@ export function DocumentEditor({ token }: { token: string }) {
       };
       ws.onclose = (event) => {
         if (socket.current === ws) socket.current = null;
+        ownSession.current = null;
         setConnection("disconnected");
         setPresence([]);
+        setRemoteDrafts([]);
         if (revoked || event.code === 1008 || event.code === 4401 || event.code === 4403 || event.code === 4404) {
           setUnavailable(true);
           setDocument(null);
@@ -191,7 +250,14 @@ export function DocumentEditor({ token }: { token: string }) {
       };
     };
     connect();
-    return () => { active = false; if (retry) clearTimeout(retry); socket.current?.close(); socket.current = null; };
+    return () => {
+      active = false;
+      if (retry) clearTimeout(retry);
+      if (draftTimer.current) clearTimeout(draftTimer.current);
+      socket.current?.close();
+      socket.current = null;
+      ownSession.current = null;
+    };
   }, [path, token, document?.id]);
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -224,6 +290,7 @@ export function DocumentEditor({ token }: { token: string }) {
             setServerConflict(null);
           }
           setNotice("Document saved.");
+          if (draft.current.title !== updated.title || draft.current.content !== updated.content) queueDraft();
           if (workspaceId && updated.title !== document.title) void refreshDocuments(Number(workspaceId));
         }
       } else if (result.kind === "conflict") {
@@ -256,6 +323,7 @@ export function DocumentEditor({ token }: { token: string }) {
       setContent(latest.content);
     } else {
       setNotice("Your draft is ready to save as a new revision. Review it before saving.");
+      queueDraft();
     }
     if (workspaceId && latest.title !== previous?.title) void refreshDocuments(Number(workspaceId));
   }
@@ -301,12 +369,31 @@ export function DocumentEditor({ token }: { token: string }) {
             <button type="button" className="conflict-notice__button conflict-notice__button--primary" onClick={() => resolveConflict(true)}>Keep my draft and review</button>
           </div>
         </section>}
+        {liveDraftNotice && <p role="status" className="mt-4 text-sm text-amber-300">{liveDraftNotice}</p>}
+        {remoteDrafts.map((remote) => {
+          const state = classifyRemoteDraft(document, { title, content }, remote);
+          const comparison = compareDraftLines(content, remote.content);
+          return <section key={remote.session_id} className="live-draft mt-4" aria-label={`Live draft from ${remote.author_email}`}>
+            <h2 className="live-draft__title">{remote.author_email} is editing</h2>
+            <p className="live-draft__description">
+              {state === "simultaneous" ? "Both of you have unsaved edits. Your text remains in the editor; compare before saving."
+                : state === "stale" ? "This preview belongs to an older saved revision."
+                  : "Live preview of unsaved changes. Save creates a revision."}
+            </p>
+            <p className="live-draft__description">Title: {remote.title} · based on revision {remote.base_revision}</p>
+            {state === "simultaneous" ? <div className="live-draft__comparison">
+              <div><h3>Your text</h3><pre>{comparison.rows.map((row) => row.local).join("\n")}</pre></div>
+              <div><h3>{remote.author_email}'s text</h3><pre>{comparison.rows.map((row) => row.remote).join("\n")}</pre></div>
+              {comparison.truncated && <p>Showing the first 80 lines. Full drafts remain in each editor.</p>}
+            </div> : <pre className="live-draft__preview">{remote.content}</pre>}
+          </section>;
+        })}
         <form className="mt-6 space-y-4" onSubmit={save}>
           <label className="block">Title
-            <input className="mt-1 w-full rounded border p-2" maxLength={120} required readOnly={!canEdit} value={title} onChange={(event) => { draft.current.title = event.target.value; setTitle(event.target.value); }} />
+            <input className="mt-1 w-full rounded border p-2" maxLength={120} required readOnly={!canEdit} value={title} onChange={(event) => { draft.current.title = event.target.value; setTitle(event.target.value); queueDraft(); }} />
           </label>
           <label className="block">Content
-            <textarea className="mt-1 min-h-80 w-full rounded border p-2 font-mono" maxLength={1000000} readOnly={!canEdit} value={content} onChange={(event) => { draft.current.content = event.target.value; setContent(event.target.value); }} />
+            <textarea className="mt-1 min-h-80 w-full rounded border p-2 font-mono" maxLength={1000000} readOnly={!canEdit} value={content} onChange={(event) => { draft.current.content = event.target.value; setContent(event.target.value); queueDraft(); }} />
           </label>
           <p className="text-sm text-slate-600">{document.role} access · revision {document.revision}</p>
           <div className="flex flex-wrap gap-4">
