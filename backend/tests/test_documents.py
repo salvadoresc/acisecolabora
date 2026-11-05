@@ -176,7 +176,7 @@ def test_revocation_validation_conflict_and_audit(client: TestClient, db_engine)
         document = db.get(Document, created["id"])
         actions = db.scalars(select(AuditLog.action).where(AuditLog.workspace_id == space).order_by(AuditLog.id)).all()
     assert document.workspace_id == space and document.created_by == manager_id and document.revision == 2
-    assert actions == ["workspace.create", "member.add", "document.create", "permission.grant", "document.edit", "member.remove"]
+    assert actions == ["workspace.create", "member.add", "document.create", "permission.grant", "document.edit", "permission.revoke", "member.remove"]
 
 
 def test_document_migration_preserves_existing_rows(tmp_path, monkeypatch):

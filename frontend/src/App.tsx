@@ -65,14 +65,15 @@ function AuthPage({ mode, onLogin }: { mode: "login" | "register"; onLogin: (tok
           <input id="auth-password" className="min-w-0 flex-1 rounded border p-2" type={showPassword ? "text" : "password"} minLength={mode === "register" ? 12 : undefined} autoComplete={mode === "register" ? "new-password" : "current-password"} required value={password} onChange={(event) => setPassword(event.target.value)} />
           <button type="button" className="rounded border px-3" aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword} onClick={() => setShowPassword((shown) => !shown)}>{showPassword ? "Hide" : "Show"}</button>
         </div>
-        {mode === "register" && (
+        {mode === "register" && <>
           <label className="block">Account type
-            <select className="mt-1 w-full rounded border p-2" value={accountType} onChange={(event) => setAccountType(event.target.value as AccountType)}>
+            <select className="mt-1 w-full rounded border p-2" aria-describedby="account-type-help" value={accountType} onChange={(event) => setAccountType(event.target.value as AccountType)}>
               <option value="collaborator">Collaborator</option>
               <option value="manager">Manager</option>
             </select>
           </label>
-        )}
+          <p id="account-type-help" className="text-sm text-slate-600">This registration profile does not limit your workspaces. Any account can own a workspace and collaborate in others; access is set separately in each workspace.</p>
+        </>}
         {error && <p role="alert" className="text-red-700">{error}</p>}
         <button className="rounded bg-slate-900 px-4 py-2 text-white disabled:opacity-50" disabled={busy}>{busy ? "Please wait…" : mode === "register" ? "Create account" : "Sign in"}</button>
       </form>
@@ -124,7 +125,7 @@ function ChangePasswordPage({ token }: { token: string }) {
 }
 
 function WorkspacePage({ token }: { token: string }) {
-  const { user, workspaces, workspacesLoading: loading, workspacesError, addWorkspace } = useOutletContext<ShellContext>();
+  const { workspaces, workspacesLoading: loading, workspacesError, addWorkspace } = useOutletContext<ShellContext>();
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [creating, setCreating] = useState(false);
@@ -151,14 +152,14 @@ function WorkspacePage({ token }: { token: string }) {
       {loading && <p className="mt-6">Loading…</p>}
       {workspacesError && <p role="alert" className="mt-6 text-red-700">{workspacesError}</p>}
       {error && <p role="alert" className="mt-6 text-red-700">{error}</p>}
-      {!loading && user?.account_type === "manager" && (
+      {!loading && (
         <form className="mt-8 flex gap-2" onSubmit={createWorkspace}>
           <label className="sr-only" htmlFor="workspace-name">Workspace name</label>
           <input id="workspace-name" className="min-w-0 flex-1 rounded border p-2" placeholder="Workspace name" maxLength={120} required value={name} onChange={(event) => setName(event.target.value)} />
           <button className="rounded bg-slate-900 px-4 py-2 text-white disabled:opacity-50" disabled={creating}>{creating ? "Creating…" : "Create"}</button>
         </form>
       )}
-      {!loading && <ul className="workspace-list mt-8 space-y-3">{workspaces.map((workspace) => <li className="rounded border p-4" key={workspace.id}><Link className="font-semibold underline" to={`/app/workspaces/${workspace.id}/documents`}>{workspace.name}</Link><span className="ml-3 text-sm text-slate-600">{workspace.role}</span>{workspace.role === "manager" && <Link className="ml-3 underline" to={`/app/workspaces/${workspace.id}/users`}>Manage members</Link>}</li>)}</ul>}
+      {!loading && <ul className="workspace-list mt-8 space-y-3">{workspaces.map((workspace) => <li className="rounded border p-4" key={workspace.id}><Link className="font-semibold underline" to={`/app/workspaces/${workspace.id}/documents`}>{workspace.name}</Link><span className="ml-3 text-sm text-slate-600">Your role: {workspace.role}</span>{workspace.role === "manager" && <Link className="ml-3 underline" to={`/app/workspaces/${workspace.id}/users`}>Manage members</Link>}</li>)}</ul>}
       {!loading && workspaces.length === 0 && <p className="mt-6 text-slate-600">No workspaces yet.</p>}
     </main>
   );
@@ -166,8 +167,9 @@ function WorkspacePage({ token }: { token: string }) {
 
 function WorkspaceMembers({ token }: { token: string }) {
   const { workspaceId } = useParams();
-  const { workspaces } = useOutletContext<ShellContext>();
-  const canManage = workspaces.some((workspace) => workspace.id === Number(workspaceId) && workspace.role === "manager");
+  const { workspaces, workspacesLoading } = useOutletContext<ShellContext>();
+  const workspace = workspaces.find((item) => item.id === Number(workspaceId));
+  const canManage = workspace?.role === "manager";
   const path = `/workspaces/${workspaceId}/users`;
   const invitationsPath = `/workspaces/${workspaceId}/invitations`;
   const [members, setMembers] = useState<Member[]>([]);
@@ -245,7 +247,7 @@ function WorkspaceMembers({ token }: { token: string }) {
       setInitialPassword("");
       setNotice(`${member.email} can now access this workspace. Share the initial password through a private channel.`);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not create collaborator");
+      setError(cause instanceof Error ? cause.message : "Could not create member account");
     } finally { setBusy(false); }
   }
 
@@ -279,36 +281,38 @@ function WorkspaceMembers({ token }: { token: string }) {
 
   return <main className="page-content mx-auto max-w-3xl p-6 sm:pt-12">
     <h1 className="mt-6 text-3xl font-semibold">Workspace members</h1>
-    <p className="mt-2 text-slate-600">Invite a registered collaborator by email. They receive access only after accepting in Inbox.</p>
+    <p className="mt-2 text-slate-600">Invite any registered user by email. Membership begins only after they accept in Inbox; document access is granted separately.</p>
     {error && <p role="alert" className="mt-4 text-red-700">{error}</p>}
     {notice && <p role="status" className="mt-4 text-green-700">{notice}</p>}
-    {loading ? <p className="mt-6">Loading members…</p> : <>
-      <form className="mt-6 flex flex-wrap gap-2" onSubmit={invite}>
-        <label className="sr-only" htmlFor="member-email">Collaborator email</label>
-        <input id="member-email" className="min-w-0 flex-1 rounded border p-2" type="email" placeholder="Collaborator email" required value={email} onChange={(event) => { setEmail(event.target.value); setShowSuggestions(true); }} />
+    {workspacesLoading ? <p className="mt-6">Loading workspace access…</p> : !canManage ? <p className="mt-6">Only this workspace's owner can manage members and invitations.</p> : loading ? <p className="mt-6">Loading members…</p> : <>
+      <form className="mt-6 flex flex-wrap items-start gap-2" onSubmit={invite}>
+        <div className="w-full min-w-0 sm:w-auto sm:flex-1">
+          <label className="sr-only" htmlFor="member-email">Registered user email</label>
+          <input id="member-email" className="w-full rounded border p-2" type="email" placeholder="Registered user email" required value={email} onChange={(event) => { setEmail(event.target.value); setShowSuggestions(true); }} />
+          {searching && <p role="status" className="mt-2 text-sm">Searching…</p>}
+          {searchError && <p role="alert" className="mt-2 text-sm text-red-700">{searchError}</p>}
+          {showSuggestions && suggestions.length > 0 && <ul className="mt-2 rounded border" aria-label="Registered user suggestions">{suggestions.map((suggestion) => <li key={suggestion.id}>
+            <button type="button" className="w-full break-all px-3 py-2 text-left hover:bg-slate-100 focus:bg-slate-100" onClick={() => { setEmail(suggestion.email); setShowSuggestions(false); }}>{suggestion.email}</button>
+          </li>)}</ul>}
+        </div>
         <button className="rounded bg-slate-900 px-4 py-2 text-white disabled:opacity-50" disabled={busy}>{busy ? "Working…" : "Send invitation"}</button>
       </form>
       {canManage && <section className="mt-8" aria-labelledby="create-collaborator-heading">
-        <h2 id="create-collaborator-heading" className="text-lg font-semibold">Create collaborator</h2>
-        <p className="mt-2 text-sm text-slate-600">The new account joins this workspace immediately. Share the initial password through a private channel.</p>
+        <h2 id="create-collaborator-heading" className="text-lg font-semibold">Create member account</h2>
+        <p className="mt-2 text-sm text-slate-600">The new account joins this workspace immediately and can later own its own workspaces. Share the initial password through a private channel.</p>
         <form className="mt-4 space-y-3" onSubmit={createCollaborator}>
-          <label className="block">New collaborator email
+          <label className="block">New member email
             <input className="mt-1 w-full rounded border p-2" type="email" autoComplete="off" required value={newEmail} onChange={(event) => setNewEmail(event.target.value)} />
           </label>
           <label className="block">Initial password
             <input className="mt-1 w-full rounded border p-2" type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={initialPassword} onChange={(event) => setInitialPassword(event.target.value)} />
           </label>
-          <button className="rounded bg-slate-900 px-4 py-2 text-white disabled:opacity-50" disabled={busy}>{busy ? "Working…" : "Create collaborator"}</button>
+          <button className="rounded bg-slate-900 px-4 py-2 text-white disabled:opacity-50" disabled={busy}>{busy ? "Working…" : "Create member"}</button>
         </form>
       </section>}
-      {searching && <p role="status" className="mt-2 text-sm">Searching…</p>}
-      {searchError && <p role="alert" className="mt-2 text-sm text-red-700">{searchError}</p>}
-      {showSuggestions && suggestions.length > 0 && <ul className="mt-2 rounded border" aria-label="Registered collaborator suggestions">{suggestions.map((suggestion) => <li key={suggestion.id}>
-        <button type="button" className="w-full px-3 py-2 text-left hover:bg-slate-100 focus:bg-slate-100" onClick={() => { setEmail(suggestion.email); setShowSuggestions(false); }}>{suggestion.email}</button>
-      </li>)}</ul>}
       <ul className="mt-6 space-y-3">{members.map((member) => <li className="flex flex-wrap items-center justify-between gap-2 rounded border p-3" key={member.user_id}>
-        <span>{member.email} <span className="text-sm text-slate-600">({member.status})</span></span>
-        {member.status === "active" && member.account_type === "collaborator" && <button className="text-red-700 underline disabled:opacity-50" disabled={busy} onClick={() => void remove(member)}>Remove</button>}
+        <span>{member.email} <span className="text-sm text-slate-600">({member.user_id === workspace?.owner_id ? "owner" : member.status})</span></span>
+        {canManage && member.status === "active" && member.user_id !== workspace?.owner_id && <button className="text-red-700 underline disabled:opacity-50" disabled={busy} onClick={() => void remove(member)}>Remove</button>}
       </li>)}</ul>
       <h2 className="mt-8 text-lg font-semibold">Invitations</h2>
       {invitations.length === 0 ? <p className="mt-2 text-slate-600">No invitations sent yet.</p> : <ul className="mt-3 space-y-2">{invitations.map((invitation) => <li className="flex flex-wrap items-center justify-between gap-2 rounded border p-3" key={invitation.id}>

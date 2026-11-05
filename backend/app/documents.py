@@ -8,9 +8,9 @@ from sqlalchemy.orm import Session
 
 from app.auth import get_current_user
 from app.collaboration import notify_document_changed
-from app.authorization import require_document_access, require_workspace_access
+from app.authorization import lock_workspace, require_document_access, require_workspace_access
 from app.database import get_db
-from app.models import AuditLog, Document, DocumentPermission, DocumentVersion, User, WorkspaceMember
+from app.models import AuditLog, Document, DocumentPermission, DocumentVersion, User, Workspace, WorkspaceMember
 from app.schemas import (
     DocumentCreate,
     DocumentResponse,
@@ -318,6 +318,7 @@ def search_eligible_members(
     db: Annotated[Session, Depends(get_db)],
 ) -> list[UserSuggestion]:
     require_document_access(db, user, workspace_id, document_id, "admin")
+    workspace = db.get(Workspace, workspace_id)
     prefix = email.strip().lower()
     if len(prefix) < 3:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Enter at least three characters")
@@ -327,7 +328,7 @@ def search_eligible_members(
         .join(WorkspaceMember, and_(WorkspaceMember.user_id == User.id, WorkspaceMember.workspace_id == workspace_id))
         .outerjoin(DocumentPermission, and_(DocumentPermission.user_id == User.id, DocumentPermission.document_id == document_id))
         .where(
-            User.account_type == "collaborator",
+            User.id != workspace.owner_id,
             WorkspaceMember.status == "active",
             DocumentPermission.id.is_(None),
             User.email.ilike(f"{escaped}%", escape="\\"),
@@ -349,7 +350,7 @@ def set_permission_by_email(
     require_document_access(db, user, workspace_id, document_id, "admin")
     account = db.scalar(select(User).where(User.email == str(request.email).lower()))
     if account is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Active collaborator not found")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Active workspace member not found")
     return set_permission(workspace_id, document_id, account.id, PermissionSet(role=request.role), user, db)
 
 
@@ -363,18 +364,20 @@ def set_permission(
     db: Annotated[Session, Depends(get_db)],
 ) -> PermissionResponse:
     require_document_access(db, user, workspace_id, document_id, "admin")
+    workspace = lock_workspace(db, workspace_id)
+    require_document_access(db, user, workspace_id, document_id, "admin")
     account = db.scalar(
         select(User)
         .join(WorkspaceMember, WorkspaceMember.user_id == User.id)
         .where(
             User.id == target_id,
-            User.account_type == "collaborator",
+            User.id != workspace.owner_id,
             WorkspaceMember.workspace_id == workspace_id,
             WorkspaceMember.status == "active",
         )
     )
     if account is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Active collaborator not found")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Active workspace member not found")
     grant = db.scalar(select(DocumentPermission).where(DocumentPermission.document_id == document_id, DocumentPermission.user_id == target_id))
     if grant is not None and grant.role == request.role:
         return PermissionResponse(user_id=target_id, email=account.email, role=grant.role)
