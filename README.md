@@ -1,10 +1,10 @@
 # AciseColabora
 
-AciseColabora provides accounts, workspaces, plain-text documents, individual grants, immutable content versions, comparison, restoration and audit logs. Phase 2 adds live document presence and revision-based saves with WebSocket notifications.
+AciseColabora provides accounts, workspaces, plain-text documents, individual grants, immutable content versions, comparison, restoration and audit logs. Phase 2 adds WebSocket presence, live previews of unsaved drafts while users type, and explicit revision conflicts. Save remains the operation that persists an edit.
 
 ## Requirements and architecture
 
-Docker with Compose is required for the documented startup command. The stack uses Python 3.11+, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL, React, TypeScript, Vite and Tailwind CSS. [ARCHITECTURE.md](ARCHITECTURE.md) explains authorization and trade-offs; [the ER diagram](docs/ER.md) shows the actual tables. `.env.example` contains development-only examples; use a private, untracked `.env` with independent secrets for deployment.
+Docker with Compose is required for the documented startup command. The stack uses Python 3.12 in Docker, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL, React, TypeScript, Vite and Tailwind CSS. [ARCHITECTURE.md](ARCHITECTURE.md) explains authorization, the live event flow and trade-offs; [the ER diagram](docs/ER.md) shows the tables; the development notes records Fase 2 development and validation. `.env.example` contains development-only examples; use a private, untracked `.env` with independent secrets for deployment.
 
 ## Local startup
 
@@ -30,11 +30,13 @@ Invitation endpoints: managers use `GET/POST /workspaces/{id}/invitations` and `
 
 ## Documents and permissions
 
-Open a workspace from the React list to create or view documents. The editor saves plain text explicitly. Every edit includes the revision last loaded; a stale revision returns HTTP 409 and the user must reload before saving. A document always belongs to its original workspace. Delete is a soft delete, so the document disappears from normal reads while its audit record remains.
+Open a workspace from the React list to create or view documents. The editor saves plain text explicitly. Every edit includes the revision last loaded; a stale revision returns HTTP 409 and must be reviewed against the latest server revision before retrying. A document always belongs to its original workspace. Delete is a soft delete, so the document disappears from normal reads while its audit record remains.
 
 | Action | Workspace owner | Active collaborator with read | edit | admin |
 | --- | --- | --- | --- | --- |
 | List/read granted documents | Yes, all | Yes | Yes | Yes |
+| Receive live drafts and saved changes | Yes | Yes | Yes | Yes |
+| Publish live drafts | Yes | No | Yes | Yes |
 | Create document | Yes | No | No | No |
 | Edit document | Yes | No | Yes | Yes |
 | Manage document grants | Yes | No | No | Yes |
@@ -52,15 +54,15 @@ The migration snapshots the current content of every pre-existing document as ve
 
 ## Verification
 
-Run backend tests, build the frontend and check dependencies with:
+Run backend tests, frontend tests and the TypeScript/Vite build with:
 
 ```sh
 docker compose run --rm backend python -m pytest -q
+docker compose run --rm frontend sh -lc 'node --test tests/*.test.mjs'
 docker compose run --rm frontend npm run build
-docker compose run --rm frontend npm audit --audit-level=high
 ```
 
-The tests use isolated SQLite databases, including an upgrade with pre-existing members; check the deployment migration separately against PostgreSQL with `docker compose -f compose.deploy.yml run --rm --no-deps backend alembic current` and `alembic check`. The API requires `JWT_SECRET` from the environment. The test suite covers permissions, workspace isolation, invitations, conflicts, history, restore, audit and soft deletion. Swagger is also available at `/docs` locally and `/api/docs` behind the deployment proxy.
+The backend tests use isolated SQLite databases, including an upgrade with pre-existing members; check a deployment migration separately against PostgreSQL with `docker compose -f compose.phase2.yml run --rm --no-deps backend alembic current` when using the isolated Fase 2 stack. The API requires `JWT_SECRET` from the environment. Backend tests cover permissions, workspace isolation, invitations, WebSocket drafts and presence, conflicts, history, restore, audit and soft deletion. Frontend tests cover session handling, HTTP save outcomes and draft comparison logic; they are unit tests, so also validate the multiuser flow in a browser. Optionally check frontend dependencies with `docker compose run --rm frontend npm audit --audit-level=high`. Swagger is available at `/docs` locally and `/api/docs` behind the deployment proxy.
 
 ## Walkthrough and limitations
 
@@ -70,16 +72,15 @@ Version history stores content, not historical titles. A title-only save still a
 
 ## Phase 2 live editing
 
-While an editor types, the client debounces WebSocket `draft` events by 200 ms. A draft carries the persisted `base_revision`, per-session `sequence`, title and content; the server supplies the authenticated author and session ID. Other sessions show a separate unsaved preview. If they are also editing, a side-by-side comparison appears and their local textarea is never replaced. `draft_clear` removes the preview when a draft is discarded, saved or its session ends. Reconnection receives current drafts in `snapshot` and resends a still-local draft. Readers can view previews but cannot publish them. Draft messages do not write to PostgreSQL, history or audit.
-
 Opening a document connects to `GET /workspaces/{workspace_id}/documents/{document_id}/live` as a WebSocket. The first message is `{ "type": "auth", "token": "..." }`; the token is sent in the WebSocket payload and never in a URL. The server validates the user and document grant before sending a `snapshot`. A `presence` event lists the connected users. The editor shows its connection state and connected users.
+
+While an editor types, the client debounces WebSocket `draft` events by 200 ms. A draft carries the persisted `base_revision`, per-session `sequence`, title and content; the server supplies the authenticated author and session ID. Other sessions show a separate **unsaved** preview without changing their textarea. If they are also editing, a side-by-side comparison appears and both local drafts remain intact. `draft_clear` removes the preview when a draft is discarded, saved or its session ends. Reconnection receives current drafts in `snapshot` and resends a still-local draft when the saved revision permits it. Readers can view previews but cannot publish them. Draft messages do not write to PostgreSQL, history or audit.
 
 Edits remain explicit: **Save** sends an HTTP `PATCH` with `title`, `content`, and `expected_revision`. The server applies a compare-and-swap revision check, commits a document version and audit row, returns the committed document, and sends `changed` to connected sessions. A stale save receives HTTP 409; the editor loads the latest revision and presents a conflict while preserving the local draft. A save request times out after 12 seconds. Since a timed-out write might have committed, the editor treats its result as uncertain, checks the latest revision, and never reports success without a confirmed response. Retrying the old revision cannot create a duplicate version; after reviewing a matching latest revision, Save is a no-op. This is whole-document conflict handling, not automatic merging or character-by-character coediting.
 
 The backend checks document and workspace access on every HTTP save, before outgoing events, and periodically on idle WebSocket connections. Revocation closes a live connection. Reconnection receives a fresh snapshot and retains an unsaved draft for conflict review. WebSocket frames are limited to roughly 1.1 MB and content to one million characters. Live presence and immediate broadcasts use in-process memory: deploy **one backend worker**. The one-second access poll also detects REST updates and restores; the latency target should be measured on the deployed VM, not assumed from this design.
 
-For local verification, run `python -m pytest -q` in `backend`, `npm run build` in `frontend`, and the browser multiuser scenario described in `PROCESO-AGENTES.md`.
-With Node 24, run `node --test tests/*.test.mjs` in `frontend` for the API and save-flow regression tests.
+For validation evidence and the multiuser browser scenario, see the development notes. The event contract and a requirement-to-test map are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Isolated Phase 2 deployment
 
