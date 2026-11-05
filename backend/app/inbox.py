@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user
-from app.authorization import require_workspace_access
+from app.authorization import lock_workspace, require_workspace_access, revoke_workspace_grants
 from app.database import get_db
 from app.models import AuditLog, Notification, User, Workspace, WorkspaceInvitation, WorkspaceMember
 
@@ -93,9 +93,12 @@ def create_invitation(
     db: Annotated[Session, Depends(get_db)],
 ) -> InvitationResponse:
     workspace = require_workspace_access(db, user, workspace_id, manager_only=True)
-    invitee = db.scalar(select(User).where(User.email == str(request.email).lower(), User.account_type == "collaborator"))
+    lock_workspace(db, workspace_id)
+    invitee = db.scalar(select(User).where(User.email == str(request.email).lower()))
     if invitee is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Registered collaborator not found")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Registered user not found")
+    if invitee.id == workspace.owner_id:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Workspace owner is already a member")
     member = db.scalar(select(WorkspaceMember).where(WorkspaceMember.workspace_id == workspace_id, WorkspaceMember.user_id == invitee.id))
     if member is not None and member.status == "active":
         raise HTTPException(status.HTTP_409_CONFLICT, "Already a member")
@@ -121,6 +124,7 @@ def cancel_invitation(
     db: Annotated[Session, Depends(get_db)],
 ) -> InvitationResponse:
     workspace = require_workspace_access(db, user, workspace_id, manager_only=True)
+    lock_workspace(db, workspace_id)
     invitation = db.scalar(select(WorkspaceInvitation).where(WorkspaceInvitation.id == invitation_id, WorkspaceInvitation.workspace_id == workspace_id))
     if invitation is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Invitation not found")
@@ -202,18 +206,31 @@ def answer_invitation(
     user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> InvitationResponse:
-    invitation = db.scalar(select(WorkspaceInvitation).where(WorkspaceInvitation.id == invitation_id, WorkspaceInvitation.invitee_id == user.id))
+    workspace_id = db.scalar(select(WorkspaceInvitation.workspace_id).where(
+        WorkspaceInvitation.id == invitation_id, WorkspaceInvitation.invitee_id == user.id))
+    if workspace_id is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Invitation not found")
+    lock_workspace(db, workspace_id)
+    invitation = db.scalar(select(WorkspaceInvitation).where(
+        WorkspaceInvitation.id == invitation_id, WorkspaceInvitation.invitee_id == user.id))
     if invitation is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Invitation not found")
     if invitation.status != "pending":
         raise HTTPException(status.HTTP_409_CONFLICT, "Invitation already answered")
+    member = None
+    if decision == "accept":
+        member = db.scalar(select(WorkspaceMember).where(
+            WorkspaceMember.workspace_id == invitation.workspace_id,
+            WorkspaceMember.user_id == user.id))
+        if member is not None and member.status == "active":
+            raise HTTPException(status.HTTP_409_CONFLICT, "Already a member")
     new_status = "accepted" if decision == "accept" else "declined"
     changed = db.execute(update(WorkspaceInvitation).where(WorkspaceInvitation.id == invitation_id, WorkspaceInvitation.status == "pending").values(status=new_status, responded_at=func.now()))
     if changed.rowcount != 1:
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "Invitation already answered")
     if decision == "accept":
-        member = db.scalar(select(WorkspaceMember).where(WorkspaceMember.workspace_id == invitation.workspace_id, WorkspaceMember.user_id == user.id))
+        revoke_workspace_grants(db, invitation.workspace_id, user.id, user.id)
         if member is None:
             db.add(WorkspaceMember(workspace_id=invitation.workspace_id, user_id=user.id, status="active"))
         else:

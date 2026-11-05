@@ -96,11 +96,11 @@ export function DocumentSharing({ path, token, onChanged }: { path: string; toke
 
   return <section className="mt-10 border-t pt-6" aria-labelledby="sharing-heading">
     <h2 id="sharing-heading" className="text-xl font-semibold">Share document</h2>
-    <p className="mt-2 text-sm text-slate-600">The collaborator must already be an active member of this workspace.</p>
+    <p className="mt-2 text-sm text-slate-600">The recipient must already be an active member of this workspace, regardless of their registration profile.</p>
     {error && <p role="alert" className="mt-4 text-red-700">{error}</p>}
     {notice && <p role="status" className="mt-4 text-green-700">{notice}</p>}
     <form className="mt-4 flex flex-wrap items-end gap-2" onSubmit={grant}>
-      <label className="min-w-48 flex-1">Collaborator email
+      <label className="min-w-48 flex-1">Member email
         <input className="mt-1 w-full rounded border p-2" type="email" required value={email} onChange={(event) => { setEmail(event.target.value); setShowSuggestions(true); }} />
       </label>
       <label>Access

@@ -1,7 +1,7 @@
 # AciseColabora — architecture and decisions
 
 ## Purpose and scope
-AciseColabora is a multi-workspace document app with manager/collaborator accounts, per-document read/edit/admin grants, immutable revisions, comparison, restoration and audit logs. Phase 2 adds WebSocket presence and unsaved draft previews while users type, with explicit conflict handling when a revision is persisted.
+AciseColabora is a multi-workspace document app with registered manager/collaborator profiles, per-document read/edit/admin grants, immutable revisions, comparison, restoration and audit logs. Effective authority depends on workspace ownership, active membership and document grants, not the registration profile. Phase 2 adds WebSocket presence and unsaved draft previews while users type, with explicit conflict handling when a revision is persisted.
 
 ## Runtime architecture
 
@@ -26,7 +26,7 @@ flowchart LR
 - **Docker Compose** for backend, frontend and database, with one-command startup.
 
 ## Domain model
-- `users`: id, email (unique), password_hash, account_type (`manager`/`collaborator`), created_at.
+- `users`: id, email (unique), password_hash, account_type (`manager`/`collaborator` registration profile retained for compatibility), created_at.
 - `workspaces`: id, name, owner_id -> users.id, created_at.
 - `workspace_members`: workspace_id, user_id, status, joined_at; unique(workspace_id,user_id).
 - `documents`: id, workspace_id, title, current_content, created_by, revision, created_at, updated_at, deleted_at nullable (soft delete).
@@ -38,50 +38,62 @@ flowchart LR
 
 The implemented schema is shown in [the ER diagram](docs/ER.md). Audit rows record actor, action, resource and timestamp, without request bodies or document content; this avoids storing another copy of sensitive content. `documents.revision` is the optimistic concurrency token; `document_versions.version_number` is the history sequence. The values can differ for documents that predate the version migration. The migration stores one snapshot of each existing document's current content; it cannot recover earlier edits.
 
-Collaborators may register their own account for an invitation, or the workspace owner may create their account directly. The owner alone manages workspace membership. A document admin may set a document grant by email, but the API checks that the recipient is already an active collaborator in the same workspace. Membership alone never exposes a document. The React client stores the eight-hour JWT per tab in `sessionStorage`, so F5 keeps the session while the token remains valid. Sign out removes the token; a 401 indicating an invalid session requires reauthentication, while 403 and 404 do not end the session. `sessionStorage` is accessible to JavaScript and does not protect against XSS. There is no refresh-token flow.
+Users may register their own account for an invitation, or the workspace owner may create an account directly. The owner alone manages workspace membership. A document admin may set a document grant by email, but the API checks that the recipient is already an active member of the same workspace and is not its owner. Membership alone never exposes a document. The React client stores the eight-hour JWT per tab in `sessionStorage`, so F5 keeps the session while the token remains valid. Sign out removes the token; a 401 indicating an invalid session requires reauthentication, while 403 and 404 do not end the session. `sessionStorage` is accessible to JavaScript and does not protect against XSS. There is no refresh-token flow.
 
-The owner may also create a new collaborator through `POST /workspaces/{id}/users/create`. Authorization runs before email lookup; the account type is fixed server-side. The user, active membership and `member.add` audit event are committed together. Existing emails return 409. The owner supplies an initial password and must deliver it privately; only its Argon2 hash is stored. The existing invitation and direct-add endpoints retain their behavior. Any authenticated user may change their own password through `POST /auth/change-password` after verifying the current password. Previously issued JWTs remain valid until expiry because tokens are not tied to password changes; there is no token revocation or password recovery flow.
+The owner may also create a new member account through `POST /workspaces/{id}/users/create`. Authorization runs before email lookup; this endpoint records the new account's profile as `collaborator`, which does not restrict ownership of other workspaces. The user, active membership and `member.add` audit event are committed together. Existing emails return 409. The owner supplies an initial password and must deliver it privately; only its Argon2 hash is stored. The existing invitation and direct-add endpoints retain their API contracts. Any authenticated user may change their own password through `POST /auth/change-password` after verifying the current password. Previously issued JWTs remain valid until expiry because tokens are not tied to password changes; there is no token revocation or password recovery flow.
 
-The owner-only `GET /workspaces/{id}/users/search?email=` endpoint suggests registered collaborators by a case-insensitive email prefix of at least three characters. It returns at most ten IDs and emails, excluding active members; it never exposes a general user directory. Document role changes continue to use the existing `PUT .../permissions/{user_id}` endpoint.
+The owner-only `GET /workspaces/{id}/users/search?email=` endpoint suggests registered users of either profile by a case-insensitive email prefix of at least three characters. It returns at most ten IDs and emails, excluding the owner and active members; it never exposes a general user directory. Document role changes continue to use the existing `PUT .../permissions/{user_id}` endpoint.
 
-Workspace invitations and notifications are separate from documents and versions. The manager sends an invitation to a registered collaborator; a pending invitation grants no membership or document access. Only the invitee can accept or decline. Acceptance creates or reactivates the membership in the same transaction as changing invitation status and recording audit and notification rows. The manager may cancel a pending invitation. A partial unique index allows only one pending invitation per workspace and invitee, while preserving past declined/cancelled invitations. The existing `POST /workspaces/{id}/users` endpoint still directly adds a member for compatibility; the React member form now sends invitations. Inbox counts unread in-app notifications, refreshed on navigation, with no email or real-time delivery.
+Workspace invitations and notifications are separate from documents and versions. The owner sends an invitation to any other registered user; a pending invitation grants no membership or document access. Only the invitee can accept or decline. Acceptance creates or reactivates the membership in the same transaction as changing invitation status and recording audit and notification rows. The owner may cancel a pending invitation. A partial unique index allows only one pending invitation per workspace and invitee, while preserving past declined/cancelled invitations. The existing `POST /workspaces/{id}/users` endpoint still directly adds a member for compatibility; the React member form now sends invitations. Inbox counts unread in-app notifications, refreshed on navigation, with no email or real-time delivery.
 
 ### Membership and roles
-- An account's selected type is fixed at registration; protected endpoints do not allow self-upgrade.
-- A manager may create a workspace, invite an existing collaborator, or create a new collaborator with active membership. These are separate flows.
-- A collaborator may belong to a workspace only through authorized membership; membership alone does not grant document access.
-- A manager has full document control in a workspace they manage. A collaborator with `admin` on a document can manage that document's grants, but not workspace users.
-- A manager's rights are evaluated relative to each workspace; ownership, not account type alone, is the managing authority.
+- An account's selected profile is fixed at registration and retained for existing records and API contracts. It is not an authorization role. No database migration or WebSocket protocol change is needed for mixed roles.
+- Any authenticated account may create and own a workspace. Its owner has full control there, even without a `workspace_members` row. The same account may be an active member of another owner's workspace.
+- The owner may invite or directly add an existing account of either profile, or create a new account with an active membership. The create-account endpoint still stores `collaborator` for compatibility.
+- Membership alone does not grant document access. Any eligible active member may receive `read`, `edit` or `admin`, regardless of registration profile. The owner already has implicit document `admin` and cannot receive a redundant grant.
+- A document `admin` can manage that document's grants but not workspace users, invitations or audit. Owning one workspace grants no authority over another.
 - Any user with document access may list and compare versions; `edit` or `admin` is required to restore.
 
 ## Authorization strategy
 1. Authenticate JWT and load user from database.
 2. Resolve workspace, verify active membership or ownership.
 3. Resolve document *within that workspace*; reject unrelated workspace IDs without disclosing existence (404 preferred).
-4. For managers/owners, allow document actions within their workspace. For collaborators, resolve their explicit grant and compare required level.
+4. For the workspace owner, allow document actions within their workspace. For other active members, resolve their explicit grant and compare required level.
 5. Apply the same checks on versions, diff, restore, audit visibility and every mutation; never trust frontend visibility alone.
-6. Restrict workspace user management to its manager; audit-log reading to manager (document this policy).
+6. Restrict workspace user management and audit-log reading to its owner.
 
 `require_document_access(db, user, workspace_id, document_id, min_role)` implements these checks for document REST and WebSocket operations; tests cover guessed IDs and revoked permissions.
+
+### Mixed workspace roles decision
+
+The original registration choice appeared to define a permanent manager or collaborator capability. During evaluation, the user reports that the project owner approved one account owning its own workspaces while collaborating in others. We kept `users.account_type` and the registration contract to preserve existing accounts and clients, and removed its use as an authorization gate. `workspaces.owner_id`, active `workspace_members` and per-document `document_permissions` already express the required scope. Consequently there is no schema migration, no change to existing grants and no change to WebSocket messages. The frontend now presents the registration choice as a profile and shows the effective role returned for each workspace.
+
+Converting a global account type or adding a new workspace-role table would duplicate existing ownership and membership state and require data migration. Automatically granting all members document access would weaken isolation. The selected model keeps the existing contextual checks and preserves access already granted to existing users.
 
 ## REST API (selected routes)
 - `POST /auth/register`, `POST /auth/login`, `GET /auth/me`, `POST /auth/change-password`.
 - `POST /workspaces`, `GET /workspaces`, `GET /workspaces/{id}`.
-- `GET /workspaces/{id}/users`, `POST /workspaces/{id}/users` (add existing), `POST /workspaces/{id}/users/create` (create collaborator); manager only.
+- `GET /workspaces/{id}/users`, `POST /workspaces/{id}/users` (add existing), `POST /workspaces/{id}/users/create` (create account with collaborator profile); owner only.
 - `GET /workspaces/{id}/documents`, `POST /workspaces/{id}/documents`.
 - `GET /workspaces/{id}/documents/{doc_id}`, `PATCH .../{doc_id}`, `DELETE .../{doc_id}`.
 - `GET .../{doc_id}/permissions`, `PUT .../{doc_id}/permissions/{user_id}`, `DELETE .../{doc_id}/permissions/{user_id}`.
 - `GET .../{doc_id}/versions`, `GET .../{doc_id}/versions/{version_id}`.
 - `GET .../{doc_id}/diff?from=1&to=2`, `POST .../{doc_id}/restore/{version_id}`.
-- `GET /workspaces/{id}/audit` (manager only).
+- `GET /workspaces/{id}/audit` (owner only).
 
 Every successful document save creates a new version in the same transaction as updating current content and writing audit metadata. `expected_revision` and a conditional SQL update prevent concurrent writes from silently overwriting one another.
 
 ## Frontend routes
 - `/login`, `/register`, `/app`, `/app/inbox`, `/app/change-password`, `/app/workspaces/:id/documents/:docId`, `/app/workspaces/:id/users`.
-- Document list and editor, explicit Save, sharing controls, version list and diff, restore confirmation, inbox and manager user management.
+- Document list and editor, explicit Save, sharing controls, version list and diff, restore confirmation, inbox and owner-only workspace user management.
 - Unavailable actions are hidden or disabled based on API-reported effective permissions; the backend remains the source of truth.
 - The sidebar collapses on mobile; the editor and conflict panels remain usable on narrow screens.
+
+## Membership revocation in the mixed-roles branch
+
+The final security review reproduced two pre-existing Phase 2 access paths: document grants survived membership removal and became effective again after re-entry; a pending invitation could survive direct addition and later reactivate a removed member. The corrected policy treats removal as revocation of all document grants in that workspace. `remove_member` deactivates membership, deletes those grants, cancels pending invitations and records the revocations in audit in one transaction. Documents, versions and earlier audit rows remain. A returning member must receive new document grants explicitly. Both reactivation paths also remove residual grants from memberships already inactive before this correction. Direct addition also cancels older pending invitations; an invitation can be accepted only while pending and while the user is not already active.
+
+Membership, invitation and grant mutations lock the workspace row in PostgreSQL before changing state, so concurrent requests for the same workspace serialize. `set_permission` rechecks the acting document admin after acquiring the lock. WebSocket authorization checks close a removed member's active session; the room does not grant access independently of the database. These changes use existing invitation states and tables, without a migration.
 
 ## Phase 2 implementation
 
@@ -89,7 +101,7 @@ Every successful document save creates a new version in the same transaction as 
 
 The browser opens `/api/workspaces/{workspace_id}/documents/{document_id}/live` and sends `{ "type": "auth", "token": "..." }` as its first bounded WebSocket message. Browser WebSocket APIs cannot set an Authorization header, so the token stays in the message rather than the URL. FastAPI decodes the JWT, loads the user, resolves the document **within the requested workspace** and checks at least `read` access before returning a `snapshot` with the saved document, connection `session_id`, active authorized drafts and connected users. A `presence` event updates the user list when peers join or leave. The room is keyed by workspace and document IDs. Identity and role fields sent by a client are rejected or ignored; the server derives actor ID, email and effective role from its own data.
 
-The workspace owner has effective `admin` access. An active collaborator needs an explicit document grant: `read` can receive snapshots, drafts and saved changes; `edit` can also publish drafts and save; `admin` can additionally manage grants and delete the document. Membership alone grants no document access. The server checks permission for incoming edit messages, outgoing data and once per second on idle connections. A revoked grant or membership closes access; downgrading a writer to `read` clears its published draft. Tests cover unauthorized document IDs, cross-workspace isolation and active-session revocation.
+The workspace owner has effective `admin` access. Any other active member needs an explicit document grant: `read` can receive snapshots, drafts and saved changes; `edit` can also publish drafts and save; `admin` can additionally manage grants and delete the document. Membership alone grants no document access. The server checks permission for incoming edit messages, outgoing data and once per second on idle connections. A revoked grant or membership closes access; downgrading a writer to `read` clears its published draft. Tests cover unauthorized document IDs, cross-workspace isolation and active-session revocation.
 
 ### Message flow and persistence boundary
 

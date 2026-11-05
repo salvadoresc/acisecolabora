@@ -21,7 +21,7 @@ def test_invitation_does_not_grant_access_until_accepted(client: TestClient, db_
     assert client.post(path, json={"email": invitee["email"]}).status_code == 401
     assert client.post(path, headers=o, json={"email": invitee["email"]}).status_code == 404
     assert client.post(path, headers=m, json={"email": "missing@example.com"}).status_code == 404
-    assert client.post(path, headers=m, json={"email": manager["email"]}).status_code == 404
+    assert client.post(path, headers=m, json={"email": manager["email"]}).status_code == 409
     assert client.post(path, headers=m, json={"email": invitee["email"], "role": "manager"}).status_code == 422
     created = client.post(path, headers=m, json={"email": invitee["email"]})
     assert created.status_code == 201

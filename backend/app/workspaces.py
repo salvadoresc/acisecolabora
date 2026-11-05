@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -6,13 +7,28 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user
-from app.authorization import require_workspace_access
+from app.authorization import lock_workspace, require_workspace_access, revoke_workspace_grants
 from app.database import get_db
-from app.models import AuditLog, User, Workspace, WorkspaceMember
+from app.models import AuditLog, Notification, User, Workspace, WorkspaceInvitation, WorkspaceMember
 from app.schemas import AuditResponse, MemberAdd, MemberCreate, MemberResponse, UserSuggestion, WorkspaceCreate, WorkspaceResponse
 from app.security import hash_password
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
+
+
+def cancel_pending_invitations(db: Session, workspace_id: int, invitee_id: int, actor_id: int) -> None:
+    pending = db.scalars(select(WorkspaceInvitation).where(
+        WorkspaceInvitation.workspace_id == workspace_id,
+        WorkspaceInvitation.invitee_id == invitee_id,
+        WorkspaceInvitation.status == "pending",
+    )).all()
+    for invitation in pending:
+        invitation.status = "cancelled"
+        invitation.responded_at = datetime.now(timezone.utc)
+        db.add(Notification(user_id=invitee_id, workspace_id=workspace_id, invitation_id=invitation.id,
+                            kind="invitation.cancelled", is_read=False))
+        db.add(AuditLog(workspace_id=workspace_id, actor_id=actor_id, action="invitation.cancel",
+                        resource_type="invitation", resource_id=invitation.id))
 
 
 def workspace_response(workspace: Workspace, user: User) -> WorkspaceResponse:
@@ -31,8 +47,6 @@ def create_workspace(
     user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> WorkspaceResponse:
-    if user.account_type != "manager":
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Manager account required")
     workspace = Workspace(name=request.name.strip(), owner_id=user.id)
     if not workspace.name:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Name is required")
@@ -107,18 +121,23 @@ def add_member(
     user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> MemberResponse:
-    require_workspace_access(db, user, workspace_id, manager_only=True)
+    workspace = require_workspace_access(db, user, workspace_id, manager_only=True)
+    lock_workspace(db, workspace_id)
     account = db.scalar(select(User).where(User.email == str(request.email).lower()))
-    if account is None or account.account_type != "collaborator":
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Collaborator not found")
+    if account is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Registered user not found")
+    if account.id == workspace.owner_id:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Workspace owner is already a member")
     member = db.scalar(select(WorkspaceMember).where(WorkspaceMember.workspace_id == workspace_id, WorkspaceMember.user_id == account.id))
     if member is not None and member.status == "active":
         raise HTTPException(status.HTTP_409_CONFLICT, "Already a member")
+    revoke_workspace_grants(db, workspace_id, account.id, user.id)
     if member is None:
         member = WorkspaceMember(workspace_id=workspace_id, user_id=account.id, status="active")
         db.add(member)
     else:
         member.status = "active"
+    cancel_pending_invitations(db, workspace_id, account.id, user.id)
     db.add(AuditLog(workspace_id=workspace_id, actor_id=user.id, action="member.add", resource_type="user", resource_id=account.id))
     db.commit()
     return MemberResponse(user_id=account.id, email=account.email, account_type=account.account_type, status="active")
@@ -155,7 +174,7 @@ def search_collaborators(
     user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> list[UserSuggestion]:
-    require_workspace_access(db, user, workspace_id, manager_only=True)
+    workspace = require_workspace_access(db, user, workspace_id, manager_only=True)
     prefix = email.strip().lower()
     if len(prefix) < 3:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Enter at least three characters")
@@ -167,7 +186,7 @@ def search_collaborators(
             and_(WorkspaceMember.user_id == User.id, WorkspaceMember.workspace_id == workspace_id),
         )
         .where(
-            User.account_type == "collaborator",
+            User.id != workspace.owner_id,
             User.email.ilike(f"{escaped}%", escape="\\"),
             or_(WorkspaceMember.id.is_(None), WorkspaceMember.status == "inactive"),
         )
@@ -185,11 +204,14 @@ def remove_member(
     db: Annotated[Session, Depends(get_db)],
 ) -> None:
     workspace = require_workspace_access(db, user, workspace_id, manager_only=True)
+    lock_workspace(db, workspace_id)
     if workspace.owner_id == member_id:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Cannot remove workspace owner")
     member = db.scalar(select(WorkspaceMember).where(WorkspaceMember.workspace_id == workspace_id, WorkspaceMember.user_id == member_id, WorkspaceMember.status == "active"))
     if member is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Member not found")
     member.status = "inactive"
+    revoke_workspace_grants(db, workspace_id, member_id, user.id)
+    cancel_pending_invitations(db, workspace_id, member_id, user.id)
     db.add(AuditLog(workspace_id=workspace_id, actor_id=user.id, action="member.remove", resource_type="user", resource_id=member_id))
     db.commit()

@@ -84,7 +84,7 @@ def test_workspace_isolation_and_manager_authority(client: TestClient, db_engine
     b = auth(client, "manager-b@example.com")
     c = auth(client, "collab@example.com")
 
-    assert client.post("/workspaces", headers=c, json={"name": "Invalid"}).status_code == 403
+    assert client.post("/workspaces", json={"name": "Unauthenticated"}).status_code == 401
     workspace_a = client.post("/workspaces", headers=a, json={"name": "Workspace A"}).json()
     workspace_b = client.post("/workspaces", headers=b, json={"name": "Workspace B"}).json()
     assert workspace_a["owner_id"] == manager_a["id"]
@@ -104,7 +104,7 @@ def test_workspace_isolation_and_manager_authority(client: TestClient, db_engine
     assert client.delete(f"/workspaces/{workspace_a['id']}/users/{collaborator['id']}", headers=c).status_code == 403
     assert client.delete(f"/workspaces/{workspace_a['id']}/users/{collaborator['id']}", headers=b).status_code == 404
     assert client.post(f"/workspaces/{workspace_a['id']}/users", headers=c, json={"email": "manager-b@example.com"}).status_code == 403
-    assert client.post(f"/workspaces/{workspace_a['id']}/users", headers=a, json={"email": "manager-b@example.com"}).status_code == 404
+    assert client.post(f"/workspaces/{workspace_a['id']}/users", headers=a, json={"email": "missing@example.com"}).status_code == 404
     assert client.post(f"/workspaces/{workspace_a['id']}/users", headers=a, json={"email": "collab@example.com"}).status_code == 409
 
     assert client.delete(f"/workspaces/{workspace_a['id']}/users/{manager_a['id']}", headers=a).status_code == 400
