@@ -6,6 +6,7 @@ erDiagram
     USERS ||--o{ WORKSPACE_MEMBERS : joins
     WORKSPACES ||--o{ WORKSPACE_MEMBERS : has
     WORKSPACES ||--o{ WORKSPACE_INVITATIONS : invites
+    USERS ||--o{ WORKSPACE_INVITATIONS : sends
     USERS ||--o{ WORKSPACE_INVITATIONS : receives
     WORKSPACES ||--o{ NOTIFICATIONS : concerns
     USERS ||--o{ NOTIFICATIONS : receives
@@ -94,5 +95,7 @@ erDiagram
         datetime created_at
     }
 ```
+
+The [SVG export](ER.svg) presents the same Fase 2 schema in a format that can be opened or printed without Mermaid support.
 
 `workspace_members` is unique by `(workspace_id, user_id)`; only pending invitations are unique by `(workspace_id, invitee_id)`. `document_permissions` is unique by `(document_id, user_id)`, and `document_versions` by `(document_id, version_number)`. Document deletion sets `deleted_at`; rows and versions remain for audit. `audit_logs.resource_id` is an integer reference interpreted with `resource_type`, not a foreign key to multiple tables.

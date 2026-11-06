@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1300" viewBox="0 0 1600 1300" role="img" aria-labelledby="diagram-title diagram-description">
+<title id="diagram-title">AciseColabora Fase 2 — entity relationship diagram</title>
+<desc id="diagram-description">Nine relational tables with primary keys, unique keys, foreign keys and major relationships. Based on docs/ER.md and SQLAlchemy/Alembic schema.</desc>
+<style>
+  .bg{fill:#f4f7fb}.card{fill:#fff;stroke:#c7d4e3;stroke-width:1.5}.divider{stroke:#d7e1eb;stroke-width:1.3}
+  .heading{font:700 30px Arial,sans-serif;fill:#10243a}.subtitle{font:16px Arial,sans-serif;fill:#3d536b}
+  .title{font:700 17px Arial,sans-serif;fill:#10243a}.row{font:13px Consolas,monospace;fill:#162d44}
+  .type{fill:#677b8d}.field{font-weight:700}.tag{fill:#936300;font-weight:700}.ref{fill:#15608d;font-size:11px}
+  .edge{fill:none;stroke:#73a4bd;stroke-width:2.5;marker-end:url(#arrow)}.note{font:15px Arial,sans-serif;fill:#28455c}
+</style>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#73a4bd"/></marker></defs>
+<rect width="1600" height="1300" class="bg"/>
+<text x="40" y="47" class="heading">AciseColabora · Entity relationship diagram</text>
+<text x="40" y="72" class="subtitle">Fase 2 · PK = primary key · UK = unique key · blue references = foreign keys</text>
+<g aria-label="Major relationships">
+<path d="M390 184H428" class="edge"/><path d="M780 184H818" class="edge"/><path d="M1170 184H1208" class="edge"/>
+<path d="M215 324V518" class="edge"/><path d="M605 293V518" class="edge"/><path d="M995 448V518" class="edge"/>
+<path d="M605 806V908" class="edge"/>
+</g>
+<g><rect x="40" y="100" width="350" height="224" rx="12" class="card"/><path d="M41 146H389" class="divider"/><text x="58" y="131" class="title">USERS</text><text x="58" y="182" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">id</tspan><tspan dx="8" class="tag">PK</tspan></text>
+<text x="58" y="213" class="row"><tspan class="type">string</tspan><tspan dx="12" class="field">email</tspan><tspan dx="8" class="tag">UK</tspan></text>
+<text x="58" y="244" class="row"><tspan class="type">string</tspan><tspan dx="12" class="field">password_hash</tspan></text>
+<text x="58" y="275" class="row"><tspan class="type">string</tspan><tspan dx="12" class="field">account_type</tspan></text>
+<text x="58" y="306" class="row"><tspan class="type">datetime</tspan><tspan dx="12" class="field">created_at</tspan></text></g>
+<g><rect x="430" y="100" width="350" height="193" rx="12" class="card"/><path d="M431 146H779" class="divider"/><text x="448" y="131" class="title">WORKSPACES</text><text x="448" y="182" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">id</tspan><tspan dx="8" class="tag">PK</tspan></text>
+<text x="448" y="213" class="row"><tspan class="type">string</tspan><tspan dx="12" class="field">name</tspan></text>
+<text x="448" y="244" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">owner_id</tspan><tspan dx="8" class="tag">FK</tspan><tspan dx="8" class="ref">→ users.id</tspan></text>
+<text x="448" y="275" class="row"><tspan class="type">datetime</tspan><tspan dx="12" class="field">created_at</tspan></text></g>
+<g><rect x="820" y="100" width="350" height="348" rx="12" class="card"/><path d="M821 146H1169" class="divider"/><text x="838" y="131" class="title">DOCUMENTS</text><text x="838" y="182" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">id</tspan><tspan dx="8" class="tag">PK</tspan></text>
+<text x="838" y="213" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">workspace_id</tspan><tspan dx="8" class="tag">FK</tspan><tspan dx="8" class="ref">→ workspaces.id</tspan></text>
+<text x="838" y="244" class="row"><tspan class="type">string</tspan><tspan dx="12" class="field">title</tspan></text>
+<text x="838" y="275" class="row"><tspan class="type">text</tspan><tspan dx="12" class="field">current_content</tspan></text>
+<text x="838" y="306" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">created_by</tspan><tspan dx="8" class="tag">FK</tspan><tspan dx="8" class="ref">→ users.id</tspan></text>
+<text x="838" y="337" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">revision</tspan></text>
+<text x="838" y="368" class="row"><tspan class="type">datetime</tspan><tspan dx="12" class="field">created_at</tspan></text>
+<text x="838" y="399" class="row"><tspan class="type">datetime</tspan><tspan dx="12" class="field">updated_at</tspan></text>
+<text x="838" y="430" class="row"><tspan class="type">datetime</tspan><tspan dx="12" class="field">deleted_at</tspan></text></g>
+<g><rect x="1210" y="100" width="350" height="286" rx="12" class="card"/><path d="M1211 146H1559" class="divider"/><text x="1228" y="131" class="title">DOCUMENT_VERSIONS</text><text x="1228" y="182" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">id</tspan><tspan dx="8" class="tag">PK</tspan></text>
+<text x="1228" y="213" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">document_id</tspan><tspan dx="8" class="tag">FK</tspan><tspan dx="8" class="ref">→ documents.id</tspan></text>
+<text x="1228" y="244" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">version_number</tspan></text>
+<text x="1228" y="275" class="row"><tspan class="type">text</tspan><tspan dx="12" class="field">content</tspan></text>
+<text x="1228" y="306" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">author_id</tspan><tspan dx="8" class="tag">FK</tspan><tspan dx="8" class="ref">→ users.id</tspan></text>
+<text x="1228" y="337" class="row"><tspan class="type">datetime</tspan><tspan dx="12" class="field">created_at</tspan></text>
+<text x="1228" y="368" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">source_version_id</tspan><tspan dx="8" class="tag">FK</tspan><tspan dx="8" class="ref">→ document_versions.id</tspan></text></g>
+<g><rect x="40" y="520" width="350" height="224" rx="12" class="card"/><path d="M41 566H389" class="divider"/><text x="58" y="551" class="title">WORKSPACE_MEMBERS</text><text x="58" y="602" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">id</tspan><tspan dx="8" class="tag">PK</tspan></text>
+<text x="58" y="633" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">workspace_id</tspan><tspan dx="8" class="tag">FK</tspan><tspan dx="8" class="ref">→ workspaces.id</tspan></text>
+<text x="58" y="664" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">user_id</tspan><tspan dx="8" class="tag">FK</tspan><tspan dx="8" class="ref">→ users.id</tspan></text>
+<text x="58" y="695" class="row"><tspan class="type">string</tspan><tspan dx="12" class="field">status</tspan></text>
+<text x="58" y="726" class="row"><tspan class="type">datetime</tspan><tspan dx="12" class="field">joined_at</tspan></text></g>
+<g><rect x="430" y="520" width="350" height="286" rx="12" class="card"/><path d="M431 566H779" class="divider"/><text x="448" y="551" class="title">WORKSPACE_INVITATIONS</text><text x="448" y="602" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">id</tspan><tspan dx="8" class="tag">PK</tspan></text>
+<text x="448" y="633" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">workspace_id</tspan><tspan dx="8" class="tag">FK</tspan><tspan dx="8" class="ref">→ workspaces.id</tspan></text>
+<text x="448" y="664" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">inviter_id</tspan><tspan dx="8" class="tag">FK</tspan><tspan dx="8" class="ref">→ users.id</tspan></text>
+<text x="448" y="695" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">invitee_id</tspan><tspan dx="8" class="tag">FK</tspan><tspan dx="8" class="ref">→ users.id</tspan></text>
+<text x="448" y="726" class="row"><tspan class="type">string</tspan><tspan dx="12" class="field">status</tspan></text>
+<text x="448" y="757" class="row"><tspan class="type">datetime</tspan><tspan dx="12" class="field">created_at</tspan></text>
+<text x="448" y="788" class="row"><tspan class="type">datetime</tspan><tspan dx="12" class="field">responded_at</tspan></text></g>
+<g><rect x="820" y="520" width="350" height="193" rx="12" class="card"/><path d="M821 566H1169" class="divider"/><text x="838" y="551" class="title">DOCUMENT_PERMISSIONS</text><text x="838" y="602" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">id</tspan><tspan dx="8" class="tag">PK</tspan></text>
+<text x="838" y="633" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">document_id</tspan><tspan dx="8" class="tag">FK</tspan><tspan dx="8" class="ref">→ documents.id</tspan></text>
+<text x="838" y="664" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">user_id</tspan><tspan dx="8" class="tag">FK</tspan><tspan dx="8" class="ref">→ users.id</tspan></text>
+<text x="838" y="695" class="row"><tspan class="type">string</tspan><tspan dx="12" class="field">role</tspan></text></g>
+<g><rect x="1210" y="520" width="350" height="286" rx="12" class="card"/><path d="M1211 566H1559" class="divider"/><text x="1228" y="551" class="title">AUDIT_LOGS</text><text x="1228" y="602" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">id</tspan><tspan dx="8" class="tag">PK</tspan></text>
+<text x="1228" y="633" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">workspace_id</tspan><tspan dx="8" class="tag">FK</tspan><tspan dx="8" class="ref">→ workspaces.id</tspan></text>
+<text x="1228" y="664" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">actor_id</tspan><tspan dx="8" class="tag">FK</tspan><tspan dx="8" class="ref">→ users.id</tspan></text>
+<text x="1228" y="695" class="row"><tspan class="type">string</tspan><tspan dx="12" class="field">action</tspan></text>
+<text x="1228" y="726" class="row"><tspan class="type">string</tspan><tspan dx="12" class="field">resource_type</tspan></text>
+<text x="1228" y="757" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">resource_id</tspan></text>
+<text x="1228" y="788" class="row"><tspan class="type">datetime</tspan><tspan dx="12" class="field">created_at</tspan></text></g>
+<g><rect x="430" y="910" width="350" height="286" rx="12" class="card"/><path d="M431 956H779" class="divider"/><text x="448" y="941" class="title">NOTIFICATIONS</text><text x="448" y="992" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">id</tspan><tspan dx="8" class="tag">PK</tspan></text>
+<text x="448" y="1023" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">user_id</tspan><tspan dx="8" class="tag">FK</tspan><tspan dx="8" class="ref">→ users.id</tspan></text>
+<text x="448" y="1054" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">workspace_id</tspan><tspan dx="8" class="tag">FK</tspan><tspan dx="8" class="ref">→ workspaces.id</tspan></text>
+<text x="448" y="1085" class="row"><tspan class="type">int</tspan><tspan dx="12" class="field">invitation_id</tspan><tspan dx="8" class="tag">FK</tspan><tspan dx="8" class="ref">→ workspace_invitations.id</tspan></text>
+<text x="448" y="1116" class="row"><tspan class="type">string</tspan><tspan dx="12" class="field">kind</tspan></text>
+<text x="448" y="1147" class="row"><tspan class="type">boolean</tspan><tspan dx="12" class="field">is_read</tspan></text>
+<text x="448" y="1178" class="row"><tspan class="type">datetime</tspan><tspan dx="12" class="field">created_at</tspan></text></g>
+<text x="40" y="1238" class="note">Relationship arrows show the main ownership and document paths. Every foreign key is labeled with its exact referenced table and column.</text>
+<text x="40" y="1264" class="note">Constraints: unique member (workspace, user); pending invite (workspace, invitee); grant (document, user); version (document, number).</text>
+</svg>

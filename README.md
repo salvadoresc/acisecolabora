@@ -2,9 +2,11 @@
 
 AciseColabora provides accounts, workspaces, plain-text documents, individual grants, immutable content versions, comparison, restoration and audit logs. Phase 2 adds WebSocket presence, live previews of unsaved drafts while users type, and explicit revision conflicts. A single account can own its workspaces and collaborate in others; Save remains the operation that persists an edit.
 
+The `fase-2` branch includes mixed workspace roles and secure membership revocation through merge `the integration commit`. The `fase-1` branch remains the historical baseline.
+
 ## Requirements and architecture
 
-Docker with Compose is required for the documented startup command. The stack uses Python 3.12 in Docker, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL, React, TypeScript, Vite and Tailwind CSS. [ARCHITECTURE.md](ARCHITECTURE.md) explains authorization, the live event flow and trade-offs; [the ER diagram](docs/ER.md) shows the tables; the development notes records Fase 2 development and validation. `.env.example` contains development-only examples; use a private, untracked `.env` with independent secrets for deployment.
+Docker with Compose is required for the documented startup command. The stack uses Python 3.12 in Docker, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL, React, TypeScript, Vite and Tailwind CSS. [ARCHITECTURE.md](ARCHITECTURE.md) explains authorization, the live event flow and trade-offs; the ER diagram is available as [SVG](docs/ER.svg) and [Mermaid source](docs/ER.md); the development notes records Fase 2 development and validation. `.env.example` contains development-only examples; use a private, untracked `.env` with independent secrets for deployment.
 
 ## Local startup
 
@@ -17,6 +19,25 @@ docker compose up --build
 Open the frontend at <http://localhost:5173> and Swagger at <http://localhost:8000/docs>. The API health endpoint is <http://localhost:8000/health>. PostgreSQL is reachable only inside the Compose network. Compose uses local development defaults; copy `.env.example` to `.env` only to change them.
 
 The local Compose stack runs `alembic upgrade head` in a one-shot migration service before the backend starts. Stop the stack with `docker compose down`; this preserves the named database volume. View logs with `docker compose logs -f`.
+
+## Reproducible local demonstration
+
+These are **example credentials for a disposable local database only**. No user is preloaded and no demo account is created by a normal deployment. Do not use these passwords on the Ubuntu VM or any shared or production environment.
+
+| Account to register locally | Registration profile | Example password |
+| --- | --- | --- |
+| `demo.owner@example.com` | Manager | `AciseColaboraLocalDemo-Owner-2026!` |
+| `demo.editor@example.com` | Collaborator | `AciseColaboraLocalDemo-Editor-2026!` |
+
+From a fresh clone, start an isolated Compose project with `docker compose -p acisecolabora-demo up --build`. Its PostgreSQL volume is separate from the default `acisecolabora` project; the migration service initializes an empty database. Open <http://localhost:5173> in a normal browser window and an incognito window. Register the owner in the first window and the editor in the second using the table above. Each window keeps its own token in `sessionStorage`. If local ports 5173 or 8000 are already occupied, stop the conflicting local service or set `FRONTEND_PORT` and `BACKEND_PORT` for this demo project before starting it.
+
+1. As the owner, create a workspace and a text document. Open **Manage members**, invite `demo.editor@example.com`, and note the workspace ID from the URL.
+2. As the editor, open **Inbox** and accept the invitation. The workspace appears, but its document stays inaccessible until the owner grants a role.
+3. As the owner, open the document's **Share document** section and grant the editor `edit`. In both windows, open that document. Type in one editor without pressing Save: the other window shows an unsaved live preview and both show connected-user presence. Save; the other window receives the committed revision without a reload.
+4. Edit in both windows before one user saves. The other user's local text stays in place and the conflict controls appear. Resolve the conflict explicitly, save another revision, and use **Version history** to view, compare and restore versions. The restore creates a new version.
+5. As the owner, inspect audit events at <http://localhost:8000/docs>: call `POST /auth/login` with the owner's example credentials, copy its `access_token` into Swagger's **Authorize** control, then call `GET /workspaces/{workspace_id}/audit`. Optionally change the editor's grant to `read` in **Share document** and reload their document: they can receive updates but cannot save or publish drafts.
+
+Stop this isolated demo with `docker compose -p acisecolabora-demo down`; this keeps its named database volume. To repeat with a new empty database without deleting anything, choose a new project name such as `acisecolabora-demo-2`. The accounts above are created by the demo user through the UI, not embedded in application code.
 
 ## Accounts and workspaces
 
