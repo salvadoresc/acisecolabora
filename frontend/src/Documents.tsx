@@ -361,12 +361,21 @@ export function DocumentEditor({ token }: { token: string }) {
           {presence.length > 0 && <span className="ml-2">({presence.map((user) => user.email).join(", ")})</span>}
         </div>
         {serverConflict && <section className="conflict-notice mt-4" aria-label="Editing conflict">
-          <h2 className="conflict-notice__title">Another revision is available</h2>
-          <p className="conflict-notice__description">Your draft is preserved. Server revision {serverConflict.revision}:</p>
+          <h2 className="conflict-notice__title">Editing conflict detected</h2>
+          <p className="conflict-notice__description">Another user saved changes while you were editing. Your draft is safe, but changes won't merge automatically.</p>
+          <p className="conflict-notice__description">Server revision {serverConflict.revision}:</p>
           <pre className="conflict-notice__preview">{serverConflict.title}{"\n\n"}{serverConflict.content}</pre>
           <div className="conflict-notice__actions">
-            <button type="button" className="conflict-notice__button" onClick={() => resolveConflict(false)}>Load server version</button>
-            <button type="button" className="conflict-notice__button conflict-notice__button--primary" onClick={() => resolveConflict(true)}>Keep my draft and review</button>
+            <div className="conflict-notice__option">
+              <button type="button" className="conflict-notice__button" aria-describedby="conflict-load-description" onClick={() => {
+                if (window.confirm("Load the server version and discard your unsaved local changes?")) resolveConflict(false);
+              }}>Load server version</button>
+              <p id="conflict-load-description">Keep their changes. Discard your unsaved edits.</p>
+            </div>
+            <div className="conflict-notice__option">
+              <button type="button" className="conflict-notice__button" aria-describedby="conflict-keep-description" onClick={() => resolveConflict(true)}>Keep my draft</button>
+              <p id="conflict-keep-description">Keep your edits. Review theirs before saving.</p>
+            </div>
           </div>
         </section>}
         {liveDraftNotice && <p role="status" className="mt-4 text-sm text-amber-300">{liveDraftNotice}</p>}
