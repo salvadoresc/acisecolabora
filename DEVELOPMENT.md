@@ -26,6 +26,8 @@ The `fase-1` branch shows the baseline with documents and history. The `fase-2` 
 
 Backend tests cover authentication, workspace isolation, grants, invitations, revocation, concurrency, versions, restore, audit and WebSocket behavior. Frontend tests cover session state, save outcomes, draft comparison and content injection. The TypeScript/Vite build checks the frontend bundle. Run the commands in [README.md](README.md#verification).
 
+On 2026-12-01, an isolated Docker Compose project passed **49 backend tests** and **19 frontend tests**, and its TypeScript/Vite production build completed. A separate Compose deployment used a new database volume and passed the live HTTP/WebSocket smoke test through Nginx: unsaved draft relay, two-user presence, conflict handling, HTTP save and broadcast, persistence, version history, and audit. The smoke script creates fictional accounts and a document in its target database, so run it only in an isolated demo environment.
+
 The multiuser flow was also checked with two browser sessions: one editor's unsaved draft appeared as a separate preview, simultaneous local drafts remained intact, a save created a revision, and the other editor received a conflict to resolve. These observations do not establish a latency guarantee for remote browsers. The in-process draft hub loses remote previews on a backend restart; a connected client can resend its own pending draft after reconnecting when its base revision is still current. The editor does not merge characters automatically.
 
 ## Repository presentation
