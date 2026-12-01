@@ -1,12 +1,12 @@
-# AciseColabora
+# AciseColabora — collaborative document workspace
 
-AciseColabora provides accounts, workspaces, plain-text documents, individual grants, immutable content versions, comparison, restoration and audit logs. Phase 2 adds WebSocket presence, live previews of unsaved drafts while users type, and explicit revision conflicts. A single account can own its workspaces and collaborate in others; Save remains the operation that persists an edit.
+AciseColabora is a portfolio prototype for collaborative document work in AciseAprende. It helps teams collaborate on plain-text documents without losing ownership or silently overwriting concurrent edits. Users can own workspaces, join others, receive `read`/`edit`/`admin` access per document, preview unsaved drafts over WebSockets, and review explicit revision conflicts. Save persists an immutable content version and audit event.
 
-The `fase-2` branch includes mixed workspace roles and secure membership revocation through merge `the integration commit`. The `fase-1` branch remains the historical baseline.
+The stack is FastAPI, SQLAlchemy, Alembic and PostgreSQL behind a React/TypeScript frontend. Workspace ownership and active membership scope access; `expected_revision` protects saved edits, while an in-memory WebSocket hub handles presence and ephemeral drafts. Use `docker compose up --build` for local startup and the commands under [Verification](#verification) for tests. The hub requires one backend worker; the editor has no automatic character-level merge. The `fase-1` and `fase-2` branches preserve development stages.
 
 ## Requirements and architecture
 
-Docker with Compose is required for the documented startup command. The stack uses Python 3.12 in Docker, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL, React, TypeScript, Vite and Tailwind CSS. [ARCHITECTURE.md](ARCHITECTURE.md) explains authorization, the live event flow and trade-offs; the ER diagram is available as [SVG](docs/ER.svg) and [Mermaid source](docs/ER.md); the development notes records Fase 2 development and validation. `.env.example` contains development-only examples; use a private, untracked `.env` with independent secrets for deployment.
+Docker with Compose is required for the documented startup command. The stack uses Python 3.12 in Docker, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL, React, TypeScript, Vite and Tailwind CSS. [ARCHITECTURE.md](ARCHITECTURE.md) explains authorization, the live event flow and trade-offs; the ER diagram is available as [SVG](docs/ER.svg) and [Mermaid source](docs/ER.md); [DEVELOPMENT.md](DEVELOPMENT.md) records development decisions and validation. `.env.example` contains development-only examples; use a private, untracked `.env` with independent secrets for deployment.
 
 ## Local startup
 
@@ -22,7 +22,7 @@ The local Compose stack runs `alembic upgrade head` in a one-shot migration serv
 
 ## Reproducible local demonstration
 
-These are **example credentials for a disposable local database only**. No user is preloaded and no demo account is created by a normal deployment. Do not use these passwords on the Ubuntu VM or any shared or production environment.
+These are **fictional example credentials for a disposable local database only**. No user is preloaded and no demo account is created by a normal deployment. The example accounts are created only when someone registers them in the isolated local demo; never use these passwords in a shared or production environment.
 
 | Account to register locally | Registration profile | Example password |
 | --- | --- | --- |
@@ -37,7 +37,7 @@ From a fresh clone, start an isolated Compose project with `docker compose -p ac
 4. Edit in both windows before one user saves. The other user's local text stays in place and the conflict controls appear. Resolve the conflict explicitly, save another revision, and use **Version history** to view, compare and restore versions. The restore creates a new version.
 5. As the owner, inspect audit events at <http://localhost:8000/docs>: call `POST /auth/login` with the owner's example credentials, copy its `access_token` into Swagger's **Authorize** control, then call `GET /workspaces/{workspace_id}/audit`. Optionally change the editor's grant to `read` in **Share document** and reload their document: they can receive updates but cannot save or publish drafts.
 
-Stop this isolated demo with `docker compose -p acisecolabora-demo down`; this keeps its named database volume. To repeat with a new empty database without deleting anything, choose a new project name such as `acisecolabora-demo-2`. The accounts above are created by the demo user through the UI, not embedded in application code.
+Stop this isolated demo with `docker compose -p acisecolabora-demo down`; this keeps its named database volume. To repeat with a new empty database without deleting anything, choose a new project name such as `acisecolabora-demo-2`. The accounts above are created through the UI, not embedded in application code.
 
 ## Accounts and workspaces
 
@@ -83,13 +83,13 @@ docker compose run --rm frontend sh -lc 'node --test tests/*.test.mjs'
 docker compose run --rm frontend npm run build
 ```
 
-The backend tests use isolated SQLite databases, including an upgrade with pre-existing members; check a deployment migration separately against PostgreSQL with `docker compose -f compose.phase2.yml run --rm --no-deps backend alembic current` when using the isolated Fase 2 stack. The API requires `JWT_SECRET` from the environment. Backend tests cover permissions, workspace isolation, invitations, WebSocket drafts and presence, conflicts, history, restore, audit and soft deletion. Frontend tests cover session handling, HTTP save outcomes and draft comparison logic; they are unit tests, so also validate the multiuser flow in a browser. Optionally check frontend dependencies with `docker compose run --rm frontend npm audit --audit-level=high`. Swagger is available at `/docs` locally and `/api/docs` behind the deployment proxy.
+The backend tests use isolated SQLite databases, including an upgrade with pre-existing members; check a deployment migration separately against PostgreSQL with `docker compose -f compose.phase2.yml run --rm --no-deps backend alembic current` when using the isolated Phase 2 stack. The API requires `JWT_SECRET` from the environment. Backend tests cover permissions, workspace isolation, invitations, WebSocket drafts and presence, conflicts, history, restore, audit and soft deletion. Frontend tests cover session handling, HTTP save outcomes and draft comparison logic; they are unit tests, so also validate the multiuser flow in a browser. Optionally check frontend dependencies with `docker compose run --rm frontend npm audit --audit-level=high`. Swagger is available at `/docs` locally and `/api/docs` behind the deployment proxy.
 
 ## Walkthrough and limitations
 
 Register two accounts with either profile. One creates a workspace and invites the other by email. The invitee accepts in Inbox; only then does the workspace appear. The owner creates a document and grants read, edit or admin in **Share document**. The invitee can then use only those document permissions. The invitee can also create and administer a separate workspace while retaining the original grant. Save two revisions, compare them in **Version history**, and restore an earlier one; the restore creates a new version. Each owner can inspect the audit API only for their own workspace at `GET /workspaces/{id}/audit`.
 
-Version history stores content, not historical titles. A title-only save still appends a content snapshot. Existing documents migrated from Block 2 receive only a snapshot of their current content. Invitations and notifications are in-app only; there is no email, password reset, token refresh, per-user audit UI, rich text or public HTTPS deployment. The LAN address is private. Keyboard and small-screen visual checks should be performed in a real browser before an external demo.
+Version history stores content, not historical titles. A title-only save still appends a content snapshot. Existing documents migrated from the earlier schema receive only a snapshot of their current content. Invitations and notifications are in-app only; there is no email, password reset, token refresh, per-user audit UI, rich text or bundled public HTTPS deployment. Keyboard and small-screen visual checks should be performed in a real browser for each deployment.
 
 ## Phase 2 live editing
 
@@ -99,13 +99,13 @@ While an editor types, the client debounces WebSocket `draft` events by 200 ms. 
 
 Edits remain explicit: **Save** sends an HTTP `PATCH` with `title`, `content`, and `expected_revision`. The server applies a compare-and-swap revision check, commits a document version and audit row, returns the committed document, and sends `changed` to connected sessions. A stale save receives HTTP 409; the editor loads the latest revision and presents a conflict while preserving the local draft. A save request times out after 12 seconds. Since a timed-out write might have committed, the editor treats its result as uncertain, checks the latest revision, and never reports success without a confirmed response. Retrying the old revision cannot create a duplicate version; after reviewing a matching latest revision, Save is a no-op. This is whole-document conflict handling, not automatic merging or character-by-character coediting.
 
-The backend checks document and workspace access on every HTTP save, before outgoing events, and periodically on idle WebSocket connections. Revocation closes a live connection. Reconnection receives a fresh snapshot and retains an unsaved draft for conflict review. WebSocket frames are limited to roughly 1.1 MB and content to one million characters. Live presence and immediate broadcasts use in-process memory: deploy **one backend worker**. The one-second access poll also detects REST updates and restores; the latency target should be measured on the deployed VM, not assumed from this design.
+The backend checks document and workspace access on every HTTP save, before outgoing events, and periodically on idle WebSocket connections. Revocation closes a live connection. Reconnection receives a fresh snapshot and retains an unsaved draft for conflict review. WebSocket frames are limited to roughly 1.1 MB and content to one million characters. Live presence and immediate broadcasts use in-process memory: deploy **one backend worker**. The one-second access poll also detects REST updates and restores; end-to-end latency must be measured in the target environment rather than inferred from this design.
 
-For validation evidence and the multiuser browser scenario, see the development notes. The event contract and a requirement-to-test map are in [ARCHITECTURE.md](ARCHITECTURE.md).
+For validation evidence and the multiuser browser scenario, see [DEVELOPMENT.md](DEVELOPMENT.md). The event contract and a requirement-to-test map are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
-## Isolated Phase 2 deployment
+## Isolated deployment
 
-`compose.phase2.yml` names its Compose project `acisecolabora-fase2` and defaults to port `8082`, producing a separate `acisecolabora-fase2_postgres_data` volume. Deploy it from a **separate directory** with its own untracked `.env` containing new `POSTGRES_PASSWORD` and `JWT_SECRET`. Inspect ports and Docker resources first. Never run Phase 2 commands from the Fase 1 deployment directory with its Compose file.
+`compose.phase2.yml` names its Compose project `acisecolabora-fase2` and defaults to port `8082`, producing a separate `acisecolabora-fase2_postgres_data` volume. Deploy it from a **separate directory** with its own untracked `.env` containing new `POSTGRES_PASSWORD` and `JWT_SECRET`. Inspect ports and Docker resources first. Use a dedicated directory and Compose project name for every deployment.
 
 ```sh
 docker compose -f compose.phase2.yml up --wait -d db
@@ -118,9 +118,13 @@ curl -f http://localhost:8082/api/health
 
 The WebSocket proxy uses `/api/workspaces/.../live`; only the frontend HTTP port is exposed. Preserve the named volume on restarts. If upgrading an existing Phase 2 database, verify its identity and back it up before migration.
 
-On the development VM used for this delivery, Phase 2 is available at <http://your-host:8082/> and Fase 1 remains on port `8080`. The live smoke script can be run through the Compose network with `docker compose -f compose.phase2.yml run --rm --no-deps -v "$PWD/backend/smoke_live.py:/app/smoke_live.py:ro" backend python /app/smoke_live.py`. It creates fresh test accounts and a document in the Phase 2 database on every run.
+The live smoke script can be run through the Compose network with `docker compose -f compose.phase2.yml run --rm --no-deps -v "$PWD/backend/smoke_live.py:/app/smoke_live.py:ro" backend python /app/smoke_live.py`. It creates fresh test accounts and a document in that database on every run; use only an isolated, disposable environment.
 
-## Optional Ubuntu LAN deployment
+## AI-assisted development
+
+The developer directed the work, selected the architecture, reviewed changes and retained responsibility for the result. Agents contributed implementation and tests during the real-time collaboration stage. [DEVELOPMENT.md](DEVELOPMENT.md) distinguishes documented contributions from unverified reviews, records rejected alternatives and failures, and links the work to commits and validation evidence.
+
+## Optional self-hosted deployment
 
 `compose.deploy.yml` serves the built frontend and proxies `/api` to FastAPI through one HTTP port. It requires an untracked, server-side `.env` containing `POSTGRES_PASSWORD` and `JWT_SECRET`; `HTTP_PORT` defaults to `8080`. Verify that the port and project name are free before starting. From the deployment directory, apply migrations as a controlled step, then start the stack:
 

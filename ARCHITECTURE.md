@@ -5,7 +5,7 @@ AciseColabora is a multi-workspace document app with registered manager/collabor
 
 ## Runtime architecture
 
-The React/TypeScript frontend renders the workspace and document UI. In local development, Vite proxies `/api` HTTP and WebSocket traffic to FastAPI; in the isolated Fase 2 Compose deployment, Nginx serves the built frontend and proxies `/api` to FastAPI. FastAPI owns REST routes, the WebSocket room and authorization. SQLAlchemy/Alembic manage PostgreSQL data and migrations. The database is the source of truth for saved documents, versions and audit rows; active WebSocket connections and unsaved remote previews live in one backend process.
+The React/TypeScript frontend renders the workspace and document UI. In local development, Vite proxies `/api` HTTP and WebSocket traffic to FastAPI; in the isolated Compose deployment, Nginx serves the built frontend and proxies `/api` to FastAPI. FastAPI owns REST routes, the WebSocket room and authorization. SQLAlchemy/Alembic manage PostgreSQL data and migrations. The database is the source of truth for saved documents, versions and audit rows; active WebSocket connections and unsaved remote previews live in one backend process.
 
 ```mermaid
 flowchart LR
@@ -66,7 +66,7 @@ Workspace invitations and notifications are separate from documents and versions
 
 ### Mixed workspace roles decision
 
-The original registration choice appeared to define a permanent manager or collaborator capability. During evaluation, the user reports that the project owner approved one account owning its own workspaces while collaborating in others. We kept `users.account_type` and the registration contract to preserve existing accounts and clients, and removed its use as an authorization gate. `workspaces.owner_id`, active `workspace_members` and per-document `document_permissions` already express the required scope. Consequently there is no schema migration, no change to existing grants and no change to WebSocket messages. The frontend now presents the registration choice as a profile and shows the effective role returned for each workspace.
+The original registration choice appeared to define a permanent manager or collaborator capability. The project adopted contextual roles so one account can own its own workspaces while collaborating in others. We kept `users.account_type` and the registration contract to preserve existing accounts and clients, and removed its use as an authorization gate. `workspaces.owner_id`, active `workspace_members` and per-document `document_permissions` already express the required scope. Consequently there is no schema migration, no change to existing grants and no change to WebSocket messages. The frontend now presents the registration choice as a profile and shows the effective role returned for each workspace.
 
 Converting a global account type or adding a new workspace-role table would duplicate existing ownership and membership state and require data migration. Automatically granting all members document access would weaken isolation. The selected model keeps the existing contextual checks and preserves access already granted to existing users.
 
@@ -149,9 +149,9 @@ sequenceDiagram
 
 The React editor stores saved document state separately from its local title/content. Incoming `draft` events render in an explicitly unsaved preview and never replace the textarea. When both users have local changes, each keeps its text and sees a side-by-side comparison. A committed `changed` revision replaces editor content only when no local edits are pending; otherwise the client preserves the local draft and shows the newer server revision with controls to load it or keep the draft for review on the new base. This is whole-document conflict handling, not automatic merging.
 
-On a recoverable socket loss, the client reconnects with backoff and receives a fresh `snapshot`; an access-revocation close does not retry. It preserves an unsaved local draft, compares the new saved revision, and resends the draft only when based on the current revision. The server's one-second idle check also detects saved changes missed by a broadcast. Active remote previews are process-local and disappear when the backend restarts. The deployment therefore uses one Uvicorn worker; horizontal scaling needs a shared event bus and distributed presence. There is no CRDT, operational transformation, shared cursor or automatic character-level merge. See the development notes for observed validation and measurement limits.
+On a recoverable socket loss, the client reconnects with backoff and receives a fresh `snapshot`; an access-revocation close does not retry. It preserves an unsaved local draft, compares the new saved revision, and resends the draft only when based on the current revision. The server's one-second idle check also detects saved changes missed by a broadcast. Active remote previews are process-local and disappear when the backend restarts. The deployment therefore uses one Uvicorn worker; horizontal scaling needs a shared event bus and distributed presence. There is no CRDT, operational transformation, shared cursor or automatic character-level merge. See [DEVELOPMENT.md](DEVELOPMENT.md) for observed validation and measurement limits.
 
-### Traceability of the six original collaboration requirements
+### Collaboration behavior and evidence
 
 | Requirement | Implementation | Evidence | Limit |
 | --- | --- | --- | --- |
@@ -164,16 +164,16 @@ On a recoverable socket loss, the client reconnects with backoff and receives a 
 
 ## Verification
 
-Backend pytest covers workspace isolation, permissions, live collaboration, versions, restore and audit. Frontend Node tests cover session state, HTTP save outcomes and draft comparison. The frontend build runs TypeScript and Vite. The smoke script exercises the deployed proxy and database; separate manual browser checks verify the real editor. Commands are in [README.md](README.md), and recorded results and limitations are in the development notes. The schema is shown in [docs/ER.md](docs/ER.md).
+Backend pytest covers workspace isolation, permissions, live collaboration, versions, restore and audit. Frontend Node tests cover session state, HTTP save outcomes and draft comparison. The frontend build runs TypeScript and Vite. The smoke script exercises the deployed proxy and database; separate manual browser checks verify the real editor. Commands are in [README.md](README.md), and recorded results and limitations are in [DEVELOPMENT.md](DEVELOPMENT.md). The schema is shown in [docs/ER.md](docs/ER.md).
 
 ## Intentional trade-offs
 The implementation has no microservices, Redis, background queues, Redux, rich text or public deployment. The single-process WebSocket hub keeps the current deployment simple, with the scaling limit stated above.
 
 ## Deployment layout
 
-The local `docker-compose.yml` runs Vite, FastAPI, PostgreSQL and a one-shot migration service. The isolated `compose.phase2.yml` runs the built frontend behind Nginx, one FastAPI worker and PostgreSQL on the developer's Ubuntu VM; only port `8082` is exposed, with a separate Compose project, database volume and untracked server-side `.env`. `compose.deploy.yml` remains an optional generic LAN deployment file. The private LAN address is not a public endpoint. See [README.md](README.md) for commands and the development notes for observed deployment checks.
+The local `docker-compose.yml` runs Vite, FastAPI, PostgreSQL and a one-shot migration service. The isolated `compose.phase2.yml` runs the built frontend behind Nginx, one FastAPI worker and PostgreSQL; its Compose project and database volume are separate, and deployment secrets belong in an untracked `.env`. `compose.deploy.yml` provides an optional single-port deployment. See [README.md](README.md) for commands and [DEVELOPMENT.md](DEVELOPMENT.md) for recorded validation.
 
 ## Repository and phase lifecycle
-The repository uses ONE GitHub repository. `fase-1` is the complete, tested baseline and becomes immutable once Phase 2 begins. `fase-2` branches from the final `fase-1` commit and adds real-time collaboration. Both branches contain the same top-level `backend/`, `frontend/`, `docs/` and Compose layout. Git tracks differences; do not create directories named `fase-1/` or `fase-2/`.
+The repository preserves two development stages: `fase-1` is the tested baseline, and `fase-2` branches from it to add real-time collaboration. Both branches contain the same top-level `backend/`, `frontend/`, `docs/` and Compose layout. Git tracks their differences; there are no directories named `fase-1/` or `fase-2/`.
 
-A remote deployment is a running copy of one chosen revision, not an additional Git repository. Prefer deploying `fase-2` for the final demo. If changing deployed revisions, consider schema migrations and persistent data compatibility; do not blindly roll back the database.
+A deployment is a running copy of one chosen revision, not an additional Git repository. Use `fase-2` for the current feature set. If changing deployed revisions, consider schema migrations and persistent data compatibility; do not blindly roll back the database.
