@@ -122,7 +122,7 @@ The live smoke script can be run through the Compose network with `docker compos
 
 ## AI-assisted development
 
-The developer directed the work, selected the architecture, reviewed changes and retained responsibility for the result. Agents contributed implementation and tests during the real-time collaboration stage. [DEVELOPMENT.md](DEVELOPMENT.md) distinguishes documented contributions from unverified reviews, records rejected alternatives and failures, and links the work to commits and validation evidence.
+The developer directed the work, selected the architecture, reviewed changes and retained responsibility for the result. Agents contributed implementation and tests during the real-time collaboration stage. [DEVELOPMENT.md](DEVELOPMENT.md) summarizes the development stages, technical decisions, validation and current limits.
 
 ## Optional self-hosted deployment
 
